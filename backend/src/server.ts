@@ -16,8 +16,8 @@ async function start() {
   const server = http.createServer(app);
   initSocketServer(server);
 
-  server.listen(env.port, () => {
-    console.log(`[Server] Running on http://localhost:${env.port} (${env.nodeEnv})`);
+  server.listen(env.port, '0.0.0.0', () => {
+    console.log(`[Server] Running on http://0.0.0.0:${env.port} (${env.nodeEnv})`);
   });
 }
 

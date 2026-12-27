@@ -30,7 +30,7 @@ export function createApp() {
 
   app.use(
     cors({
-      origin: env.frontendUrl,
+      origin: env.frontendUrl || true,
       credentials: true
     })
   );
@@ -59,13 +59,27 @@ export function createApp() {
   app.use('/api/admin', adminRoutes);
   app.use('/api/student', studentRoutes);
 
-  // Serve built frontend in production
+  // Return JSON 404 for unknown /api routes before frontend fallback
+  app.use('/api', (_req, res) => {
+    res.status(404).json({
+      success: false,
+      error: {
+        code: 'NOT_FOUND',
+        message: 'API endpoint not found.'
+      }
+    });
+  });
+
+  // Serve built React frontend from frontend/dist (relative to compiled backend/dist/app.js)
   const frontendDist = path.resolve(__dirname, '../../frontend/dist');
-  if (env.nodeEnv === 'production' && fs.existsSync(frontendDist)) {
+  const indexHtmlPath = path.join(frontendDist, 'index.html');
+  if (env.nodeEnv !== 'test' && fs.existsSync(indexHtmlPath)) {
     app.use(express.static(frontendDist));
     app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/api')) return next();
-      res.sendFile(path.join(frontendDist, 'index.html'));
+      if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) {
+        return next();
+      }
+      res.sendFile(indexHtmlPath);
     });
   }
 
