@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import 'multer';
 import { env } from '../config/env.js';
 import { verifyToken } from '../utils/auth.js';
 import { AppError } from '../utils/errors.js';
@@ -6,6 +7,7 @@ import { Session } from '../models/Session.js';
 import { User, UserRole } from '../models/User.js';
 
 export interface AuthenticatedRequest extends Request {
+  cookies: Record<string, string>;
   user?: {
     id: string;
     name: string;

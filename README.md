@@ -95,3 +95,11 @@ npm run build
 NODE_ENV=production npm start
 ```
 In production (`NODE_ENV=production`), the backend serves the compiled `frontend/dist` static bundle alongside `/api` and Socket.IO on `PORT`.
+
+### 6. Render Deployment
+Use the included [render.yaml](render.yaml) or configure your Render Web Service with:
+- **Root Directory**: `.`
+- **Build Command**: `npm run build`
+- **Start Command**: `npm start`
+- **Health Check Path**: `/api/health`
+- **Environment Variables**: `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `FRONTEND_URL`
