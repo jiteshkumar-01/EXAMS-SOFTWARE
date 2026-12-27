@@ -1,0 +1,136 @@
+import { Router } from 'express';
+import multer from 'multer';
+import { env } from '../config/env.js';
+import { authenticate, requireRole } from '../middleware/auth.js';
+import { asyncHandler } from '../utils/errors.js';
+import {
+  cancelAttempt,
+  getAttemptDetails,
+  getAttempts,
+  getAuditLogs,
+  getDashboard,
+  getLockedAttempts,
+  getStudentDetails,
+  getStudents,
+  getViolations,
+  resetStudentPassword,
+  terminateAttempt,
+  toggleStudentStatus,
+  unlockAttempt
+} from '../controllers/adminController.js';
+import {
+  deleteTest,
+  duplicateTest,
+  getTestById,
+  getTestParticipants,
+  listCategories,
+  listTests,
+  publishTest,
+  replaceTestPdf,
+  updateTest,
+  uploadAndCreateTest
+} from '../controllers/adminTestController.js';
+import {
+  addQuestion,
+  bulkUpdateQuestions,
+  deleteQuestion,
+  getTestAnalytics,
+  getTestQuestions,
+  importAnswerKey,
+  reextractSingleQuestion,
+  releaseTestResults,
+  reprocessTestPdf,
+  streamAdminOriginalPdf,
+  streamAdminQuestionImage,
+  updateExamConfig,
+  updateQuestion,
+  uploadQuestionImage
+} from '../controllers/adminQuestionController.js';
+
+const router = Router();
+
+const uploadPdf = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: env.maxPdfSizeMb * 1024 * 1024
+  },
+  fileFilter: (_req, file, cb) => {
+    const allowedMimes = ['application/pdf', 'application/x-pdf', 'application/octet-stream'];
+    if (allowedMimes.includes(file.mimetype) || file.originalname.toLowerCase().endsWith('.pdf')) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only PDF files are allowed.'));
+    }
+  }
+});
+
+const uploadImage = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype.startsWith('image/')) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only image files are allowed.'));
+    }
+  }
+});
+
+router.use(authenticate, requireRole('admin'));
+
+// Dashboard & Categories
+router.get('/dashboard', asyncHandler(getDashboard));
+router.get('/categories', asyncHandler(listCategories));
+
+// Students Management
+router.get('/students', asyncHandler(getStudents));
+router.get('/students/:id', asyncHandler(getStudentDetails));
+router.post('/students/:id/toggle-status', asyncHandler(toggleStudentStatus));
+router.post('/students/:id/reset-password', asyncHandler(resetStudentPassword));
+
+const uploadDualPdfs = uploadPdf.fields([
+  { name: 'pdf', maxCount: 1 },
+  { name: 'answerKeyPdf', maxCount: 1 }
+]);
+
+// Tests Management & PDF Upload
+router.get('/tests', asyncHandler(listTests));
+router.post('/tests/upload', uploadDualPdfs, asyncHandler(uploadAndCreateTest));
+router.post('/tests', uploadDualPdfs, asyncHandler(uploadAndCreateTest));
+router.get('/tests/:id', asyncHandler(getTestById));
+router.get('/tests/:id/pdf', asyncHandler(streamAdminOriginalPdf));
+router.put('/tests/:id', asyncHandler(updateTest));
+router.put('/tests/:id/pdf', uploadPdf.single('pdf'), asyncHandler(replaceTestPdf));
+router.delete('/tests/:id', asyncHandler(deleteTest));
+router.post('/tests/:id/publish', asyncHandler(publishTest));
+router.post('/tests/:id/duplicate', asyncHandler(duplicateTest));
+router.get('/tests/:id/participants', asyncHandler(getTestParticipants));
+
+// Extraction Review, Questions, Answer Key & Exam Config
+router.get('/tests/:id/questions', asyncHandler(getTestQuestions));
+router.post('/tests/:id/reprocess', asyncHandler(reprocessTestPdf));
+router.post('/tests/:id/questions', asyncHandler(addQuestion));
+router.post('/tests/:id/questions/bulk', asyncHandler(bulkUpdateQuestions));
+router.put('/tests/:id/questions/:questionId', asyncHandler(updateQuestion));
+router.post('/tests/:id/questions/:questionId/reextract', asyncHandler(reextractSingleQuestion));
+router.post('/tests/:id/questions/:questionId/image', uploadImage.single('image'), asyncHandler(uploadQuestionImage));
+router.get('/tests/:id/questions/:questionId/image', asyncHandler(streamAdminQuestionImage));
+router.delete('/tests/:id/questions/:questionId', asyncHandler(deleteQuestion));
+router.post('/tests/:id/answer-key', uploadPdf.single('pdf'), asyncHandler(importAnswerKey));
+router.put('/tests/:id/exam-config', asyncHandler(updateExamConfig));
+router.post('/tests/:id/release-results', asyncHandler(releaseTestResults));
+router.get('/tests/:id/analytics', asyncHandler(getTestAnalytics));
+
+// Attempts & Lock/Unlock Management
+router.get('/attempts', asyncHandler(getAttempts));
+router.get('/attempts/locked', asyncHandler(getLockedAttempts));
+router.get('/attempts/:id', asyncHandler(getAttemptDetails));
+router.post('/attempts/:id/unlock', asyncHandler(unlockAttempt));
+router.post('/attempts/:id/cancel', asyncHandler(cancelAttempt));
+router.post('/attempts/:id/terminate', asyncHandler(terminateAttempt));
+
+// Violations & Audit Logs
+router.get('/violations', asyncHandler(getViolations));
+router.get('/audit-logs', asyncHandler(getAuditLogs));
+
+export default router;

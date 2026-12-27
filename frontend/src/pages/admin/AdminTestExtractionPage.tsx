@@ -1,0 +1,1021 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  FileText,
+  Globe,
+  ImagePlus,
+  KeyRound,
+  Plus,
+  Save,
+  Settings,
+  Trash2
+} from 'lucide-react';
+import { AdminLayout } from '../../components/layout/AdminLayout';
+import { Badge, statusToVariant } from '../../components/ui/Badge';
+import { TableSkeleton } from '../../components/ui/Skeleton';
+import { useToast } from '../../contexts/ToastContext';
+import { api, ApiError } from '../../services/api';
+import { AnswerOption, MockTest, Question } from '../../types';
+
+export function AdminTestExtractionPage() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const { toast } = useToast();
+
+  const [test, setTest] = useState<MockTest | null>(null);
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const [tab, setTab] = useState<'questions' | 'config' | 'analytics' | 'pdf'>('questions');
+  const [evaluatedAttemptsCount, setEvaluatedAttemptsCount] = useState(0);
+  const [analytics, setAnalytics] = useState<{
+    summary: {
+      totalParticipants: number;
+      highestScore: number;
+      averageScore: number;
+      lowestScore: number;
+      passPercentage: number | null;
+    };
+    mostDifficultQuestions: Array<{
+      questionId: string;
+      questionNumber: number;
+      section: string;
+      questionText: string;
+      correctPercent: number;
+      incorrectPercent: number;
+    }>;
+    sectionPerformance: Array<{ section: string; averageScore: number; maxScore: number }>;
+    leaderboard: Array<{
+      rank: number;
+      attemptId: string;
+      displayName: string;
+      totalScore: number;
+      maxScore: number;
+      accuracyPercent: number;
+      correct: number;
+      durationUsedSeconds: number;
+    }>;
+  } | null>(null);
+  const [filterStatus, setFilterStatus] = useState<'all' | 'needs_review' | 'verified'>('all');
+  const [filterSection, setFilterSection] = useState('all');
+  const [editing, setEditing] = useState<Question | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  // Answer key state
+  const [answerKeyText, setAnswerKeyText] = useState('');
+  const [answerKeyPdf, setAnswerKeyPdf] = useState<File | null>(null);
+
+  // Bulk section state
+  const [bulkSection, setBulkSection] = useState('');
+
+  // Exam config state
+  const [marksPerCorrect, setMarksPerCorrect] = useState(2);
+  const [negativeMarksPerWrong, setNegativeMarksPerWrong] = useState(0.5);
+  const [unattemptedMarks, setUnattemptedMarks] = useState(0);
+  const [qualifyingScore, setQualifyingScore] = useState('');
+  const [durationMinutes, setDurationMinutes] = useState(60);
+  const [allowSectionNavigation, setAllowSectionNavigation] = useState(true);
+  const [shuffleQuestions, setShuffleQuestions] = useState(false);
+  const [revealAnswersAfterSubmit, setRevealAnswersAfterSubmit] = useState(true);
+  const [resultReleaseMode, setResultReleaseMode] = useState<'immediate' | 'after_window' | 'manual'>('immediate');
+  const [rankingPolicy, setRankingPolicy] = useState<'best' | 'first' | 'latest'>('best');
+  const [leaderboardDisplayPolicy, setLeaderboardDisplayPolicy] = useState<'full_name' | 'masked' | 'student_code'>('full_name');
+
+  const loadData = useCallback(async () => {
+    if (!id) return;
+    setLoading(true);
+    try {
+      const res = await api.get<{
+        test: MockTest;
+        questions: Question[];
+        evaluatedAttemptsCount?: number;
+      }>(`/api/admin/tests/${id}/questions`);
+      setTest(res.test);
+      setQuestions(res.questions);
+      setEvaluatedAttemptsCount(res.evaluatedAttemptsCount || 0);
+      if (res.test.examConfig) {
+        setMarksPerCorrect(res.test.examConfig.marksPerCorrect);
+        setNegativeMarksPerWrong(res.test.examConfig.negativeMarksPerWrong);
+        setUnattemptedMarks(res.test.examConfig.unattemptedMarks ?? 0);
+        setQualifyingScore(
+          res.test.examConfig.qualifyingScore !== null && res.test.examConfig.qualifyingScore !== undefined
+            ? String(res.test.examConfig.qualifyingScore)
+            : ''
+        );
+        setAllowSectionNavigation(res.test.examConfig.allowSectionNavigation);
+        setShuffleQuestions(res.test.examConfig.shuffleQuestions);
+        setRevealAnswersAfterSubmit(res.test.examConfig.revealAnswersAfterSubmit);
+        setResultReleaseMode(res.test.examConfig.resultReleaseMode || 'immediate');
+        setRankingPolicy(res.test.examConfig.rankingPolicy || 'best');
+        setLeaderboardDisplayPolicy(res.test.examConfig.leaderboardDisplayPolicy || 'full_name');
+      }
+      setDurationMinutes(res.test.durationMinutes);
+    } catch (err) {
+      toast('error', 'Error', err instanceof ApiError ? err.message : 'Failed to load questions');
+    } finally {
+      setLoading(false);
+    }
+  }, [id, toast]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const sections = useMemo(() => {
+    const s = new Set(questions.map((q) => q.section));
+    return Array.from(s);
+  }, [questions]);
+
+  const filteredQuestions = useMemo(() => {
+    return questions.filter((q) => {
+      if (filterSection !== 'all' && q.section !== filterSection) return false;
+      if (filterStatus === 'needs_review' && q.extraction?.status === 'verified') return false;
+      if (filterStatus === 'verified' && q.extraction?.status !== 'verified') return false;
+      return true;
+    });
+  }, [questions, filterSection, filterStatus]);
+
+  const loadAnalytics = useCallback(async () => {
+    if (!id) return;
+    try {
+      const res = await api.get<typeof analytics>(`/api/admin/tests/${id}/analytics`);
+      setAnalytics(res);
+    } catch {
+      // Ignore
+    }
+  }, [id]);
+
+  useEffect(() => {
+    if (tab === 'analytics') loadAnalytics();
+  }, [tab, loadAnalytics]);
+
+  const handleSaveQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing || !id) return;
+    setSaving(true);
+    try {
+      const confirmRecalculate =
+        evaluatedAttemptsCount > 0
+          ? window.confirm(
+              `This test has ${evaluatedAttemptsCount} evaluated attempt(s). Saving answer key changes will recalculate all student scores and rankings. Continue?`
+            )
+          : false;
+
+      if (evaluatedAttemptsCount > 0 && !confirmRecalculate) {
+        setSaving(false);
+        return;
+      }
+
+      const res = await api.put<{ question: Question; test: MockTest; recalculatedCount?: number }>(
+        `/api/admin/tests/${id}/questions/${editing._id}`,
+        {
+          questionNumber: editing.questionNumber,
+          section: editing.section,
+          questionText: editing.questionText,
+          options: editing.options,
+          correctAnswer: editing.correctAnswer || null,
+          acceptedAnswers: editing.acceptedAnswers || (editing.correctAnswer ? [editing.correctAnswer] : []),
+          isBonus: Boolean(editing.isBonus),
+          isExcluded: Boolean(editing.isExcluded),
+          explanation: editing.explanation || '',
+          marks: editing.marks,
+          negativeMarks: editing.negativeMarks,
+          status: 'verified',
+          confirmRecalculate
+        }
+      );
+      setQuestions((prev) => prev.map((q) => (q._id === editing._id ? res.question : q)));
+      setTest(res.test);
+      setEditing(null);
+      toast(
+        'success',
+        'Question verified & saved',
+        res.recalculatedCount ? `Recalculated ${res.recalculatedCount} attempt(s).` : undefined
+      );
+    } catch (err) {
+      toast('error', 'Save failed', err instanceof ApiError ? err.message : 'Error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddBlankQuestion = async () => {
+    if (!id) return;
+    try {
+      const res = await api.post<{ question: Question; test: MockTest }>(
+        `/api/admin/tests/${id}/questions`,
+        {
+          questionNumber: questions.length + 1,
+          section: filterSection !== 'all' ? filterSection : 'General',
+          questionText: 'New Question',
+          options: { A: 'Option A', B: 'Option B', C: 'Option C', D: 'Option D' }
+        }
+      );
+      setQuestions((prev) => [...prev, res.question]);
+      setTest(res.test);
+      setEditing(res.question);
+    } catch (err) {
+      toast('error', 'Add failed', err instanceof ApiError ? err.message : 'Error');
+    }
+  };
+
+  const handleDeleteQuestion = async (qId: string) => {
+    if (!id) return;
+    try {
+      const res = await api.delete<{ test: MockTest }>(`/api/admin/tests/${id}/questions/${qId}`);
+      setQuestions((prev) => prev.filter((q) => q._id !== qId));
+      setTest(res.test);
+      toast('success', 'Question removed');
+    } catch (err) {
+      toast('error', 'Delete failed', err instanceof ApiError ? err.message : 'Error');
+    }
+  };
+
+  const handleUploadImage = async (qId: string, file: File | null) => {
+    if (!file || !id) return;
+    const fd = new FormData();
+    fd.append('image', file);
+    try {
+      const res = await api.post<{ question: Question; test: MockTest }>(
+        `/api/admin/tests/${id}/questions/${qId}/image`,
+        fd
+      );
+      setQuestions((prev) => prev.map((q) => (q._id === qId ? res.question : q)));
+      setTest(res.test);
+      if (editing?._id === qId) setEditing(res.question);
+      toast('success', 'Diagram attached');
+    } catch (err) {
+      toast('error', 'Image upload failed', err instanceof ApiError ? err.message : 'Error');
+    }
+  };
+
+  const handleBulkVerify = async () => {
+    if (!id) return;
+    try {
+      const res = await api.post<{ test: MockTest; questions: Question[] }>(
+        `/api/admin/tests/${id}/questions/bulk`,
+        {
+          questionIds: filteredQuestions.map((q) => q._id),
+          markVerified: true,
+          section: bulkSection.trim() || undefined
+        }
+      );
+      setTest(res.test);
+      setQuestions(res.questions);
+      setBulkSection('');
+      toast('success', 'Bulk update complete');
+    } catch (err) {
+      toast('error', 'Bulk update failed', err instanceof ApiError ? err.message : 'Error');
+    }
+  };
+
+  const handleImportAnswerKey = async () => {
+    if (!id) return;
+    try {
+      let res: { updatedCount: number; questions: Question[] };
+      if (answerKeyPdf) {
+        const fd = new FormData();
+        fd.append('pdf', answerKeyPdf);
+        res = await api.post(`/api/admin/tests/${id}/answer-key`, fd);
+      } else {
+        res = await api.post(`/api/admin/tests/${id}/answer-key`, { answerKeyText });
+      }
+      setQuestions(res.questions);
+      setAnswerKeyText('');
+      setAnswerKeyPdf(null);
+      toast('success', 'Answer key applied', `Updated ${res.updatedCount} question(s).`);
+    } catch (err) {
+      toast('error', 'Import failed', err instanceof ApiError ? err.message : 'Error');
+    }
+  };
+
+  const handleSaveConfig = async (applyMarksToAll: boolean) => {
+    if (!id) return;
+    try {
+      const updated = await api.put<MockTest>(`/api/admin/tests/${id}/exam-config`, {
+        marksPerCorrect,
+        negativeMarksPerWrong,
+        unattemptedMarks,
+        qualifyingScore: qualifyingScore.trim() ? Number(qualifyingScore) : null,
+        durationMinutes,
+        allowSectionNavigation,
+        shuffleQuestions,
+        revealAnswersAfterSubmit,
+        resultReleaseMode,
+        rankingPolicy,
+        leaderboardDisplayPolicy,
+        applyMarksToAll
+      });
+      setTest(updated);
+      if (applyMarksToAll) loadData();
+      toast('success', 'Exam configuration saved');
+    } catch (err) {
+      toast('error', 'Save failed', err instanceof ApiError ? err.message : 'Error');
+    }
+  };
+
+  const handleReleaseResults = async (released: boolean) => {
+    if (!id) return;
+    try {
+      const updated = await api.post<MockTest>(`/api/admin/tests/${id}/release-results`, { released });
+      setTest(updated);
+      toast('success', released ? 'Results released to students' : 'Results withheld');
+    } catch (err) {
+      toast('error', 'Action failed', err instanceof ApiError ? err.message : 'Error');
+    }
+  };
+
+  const handleReprocessPdf = async () => {
+    if (!id) return;
+    setSaving(true);
+    try {
+      const res = await api.post<{ test: MockTest; questions: Question[] }>(
+        `/api/admin/tests/${id}/reprocess`,
+        { preserveVerified: false }
+      );
+      setTest(res.test);
+      setQuestions(res.questions);
+      toast('success', 'PDF Reprocessed', `Extracted ${res.questions.length} clean questions.`);
+    } catch (err) {
+      toast('error', 'Reprocess failed', err instanceof ApiError ? err.message : 'Error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReextractQuestion = async (qId: string) => {
+    if (!id) return;
+    try {
+      const res = await api.post<{ question: Question; test: MockTest }>(
+        `/api/admin/tests/${id}/questions/${qId}/reextract`
+      );
+      setQuestions((prev) => prev.map((q) => (q._id === qId ? res.question : q)));
+      setTest(res.test);
+      toast('success', `Re-extracted Q.${res.question.questionNumber}`);
+    } catch (err) {
+      toast('error', 'Re-extract failed', err instanceof ApiError ? err.message : 'Error');
+    }
+  };
+
+  const handlePublish = async (confirmVerified = false) => {
+    if (!id) return;
+    try {
+      await api.post(`/api/admin/tests/${id}/publish`, {
+        status: 'published',
+        confirmVerified
+      });
+      toast('success', 'Mock Test Published', 'Students can now take this interactive exam.');
+      navigate('/admin/tests');
+    } catch (err) {
+      toast('error', 'Quality Check Blocked Publish', err instanceof ApiError ? err.message : 'Error');
+    }
+  };
+
+  if (loading || !test) {
+    return (
+      <AdminLayout title="Extraction & Quality Studio">
+        <TableSkeleton rows={6} />
+      </AdminLayout>
+    );
+  }
+
+  const summary = test.extractionSummary;
+  const reviewCount = questions.filter((q) => q.extraction?.status !== 'verified').length;
+
+  return (
+    <AdminLayout title={`Extraction Studio — ${test.title}`}>
+      <div className="space-y-5">
+        {/* Top Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => navigate('/admin/tests')}
+              className="rounded-md border border-neutral-200 bg-white p-1.5 hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-semibold">{test.title}</h2>
+                <Badge variant={statusToVariant(test.status)}>{test.status}</Badge>
+              </div>
+              <p className="text-xs text-neutral-500">
+                {test.testCode} · {test.pdf.originalName} ({test.pdf.pageCount} pages)
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleReprocessPdf}
+              disabled={saving}
+              className="rounded-md border border-neutral-300 bg-white px-3 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200"
+            >
+              Reprocess PDF
+            </button>
+            <button
+              onClick={() => handlePublish(false)}
+              className="inline-flex items-center gap-1.5 rounded-md bg-brand-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-brand-700"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              Verify &amp; Publish Test
+            </button>
+          </div>
+        </div>
+
+        {/* Quality Control Metrics */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 text-xs">
+          <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
+            <span className="text-neutral-500 block">PDF Pages</span>
+            <span className="text-lg font-semibold">{summary?.totalPages ?? test.pdf.pageCount}</span>
+          </div>
+          <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
+            <span className="text-neutral-500 block">Extracted Qs</span>
+            <span className="text-lg font-semibold">{questions.length}</span>
+          </div>
+          <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
+            <span className="text-neutral-500 block">Parsed Options</span>
+            <span className="text-lg font-semibold">{summary?.parsedOptionsCount ?? 0}</span>
+          </div>
+          <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
+            <span className="text-neutral-500 block">Missing Options</span>
+            <span className={`text-lg font-semibold ${(summary?.missingOptionsCount ?? 0) > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+              {summary?.missingOptionsCount ?? 0}
+            </span>
+          </div>
+          <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
+            <span className="text-neutral-500 block">OCR / Diagrams</span>
+            <span className="text-lg font-semibold text-amber-600">
+              {(summary?.ocrRequiredCount ?? 0) + (summary?.missingDiagramsCount ?? 0)}
+            </span>
+          </div>
+          <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
+            <span className="text-neutral-500 block">Needs Review</span>
+            <span className={`text-lg font-semibold ${reviewCount > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+              {reviewCount}
+            </span>
+          </div>
+        </div>
+
+        {summary?.duplicateWarnings && summary.duplicateWarnings.length > 0 && (
+          <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-300">
+            <AlertTriangle className="inline h-4 w-4 mr-1.5" />
+            <strong>Duplicate Warnings:</strong> {summary.duplicateWarnings.join(' · ')}
+          </div>
+        )}
+
+        {/* Navigation Tabs */}
+        <div className="flex gap-4 border-b border-neutral-200 dark:border-neutral-800 text-xs font-medium">
+          <button
+            onClick={() => setTab('questions')}
+            className={`pb-2.5 border-b-2 ${tab === 'questions' ? 'border-brand-600 text-brand-600' : 'border-transparent text-neutral-500'}`}
+          >
+            Extracted Questions ({questions.length})
+          </button>
+          <button
+            onClick={() => setTab('config')}
+            className={`pb-2.5 border-b-2 ${tab === 'config' ? 'border-brand-600 text-brand-600' : 'border-transparent text-neutral-500'}`}
+          >
+            <Settings className="inline h-3.5 w-3.5 mr-1" />
+            Answer Key &amp; Exam Config
+          </button>
+          <button
+            onClick={() => setTab('analytics')}
+            className={`pb-2.5 border-b-2 ${tab === 'analytics' ? 'border-brand-600 text-brand-600' : 'border-transparent text-neutral-500'}`}
+          >
+            Analytics &amp; Leaderboard
+          </button>
+          <button
+            onClick={() => setTab('pdf')}
+            className={`pb-2.5 border-b-2 ${tab === 'pdf' ? 'border-brand-600 text-brand-600' : 'border-transparent text-neutral-500'}`}
+          >
+            <FileText className="inline h-3.5 w-3.5 mr-1" />
+            Original PDF Reference
+          </button>
+        </div>
+
+        {/* TAB 1: QUESTIONS */}
+        {tab === 'questions' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  value={filterStatus}
+                  onChange={(e) => setFilterStatus(e.target.value as typeof filterStatus)}
+                  className="rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 dark:border-neutral-800 dark:bg-neutral-900"
+                >
+                  <option value="all">All Questions ({questions.length})</option>
+                  <option value="needs_review">Needs Review ({reviewCount})</option>
+                  <option value="verified">Verified ({questions.length - reviewCount})</option>
+                </select>
+                <select
+                  value={filterSection}
+                  onChange={(e) => setFilterSection(e.target.value)}
+                  className="rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 dark:border-neutral-800 dark:bg-neutral-900"
+                >
+                  <option value="all">All Sections</option>
+                  {sections.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <input
+                  type="text"
+                  value={bulkSection}
+                  onChange={(e) => setBulkSection(e.target.value)}
+                  placeholder="Bulk rename section..."
+                  className="rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 dark:border-neutral-800 dark:bg-neutral-900"
+                />
+                <button
+                  onClick={handleBulkVerify}
+                  className="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 font-medium text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
+                >
+                  <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" />
+                  Mark Filtered Verified
+                </button>
+                <button
+                  onClick={handleAddBlankQuestion}
+                  className="rounded-md bg-neutral-900 px-3 py-1.5 font-medium text-white hover:bg-neutral-800 dark:bg-brand-600"
+                >
+                  <Plus className="inline h-3.5 w-3.5 mr-1" />
+                  Add Question
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {filteredQuestions.map((q) => (
+                <div
+                  key={q._id}
+                  className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-mono font-semibold text-brand-600">Q.{q.questionNumber}</span>
+                      <Badge variant="neutral">{q.section}</Badge>
+                      <Badge variant={q.extraction?.status === 'verified' ? 'green' : 'amber'}>
+                        {q.extraction?.status === 'verified' ? 'Verified' : 'Needs Review'}
+                      </Badge>
+                      {q.correctAnswer && (
+                        <Badge variant="blue">Ans: {q.correctAnswer}</Badge>
+                      )}
+                      {q.extraction?.flags?.map((f) => (
+                        <span key={f} className="rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-mono text-red-600 dark:bg-red-950/40 dark:text-red-300">
+                          {f}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <label className="cursor-pointer rounded border border-neutral-200 px-2 py-1 hover:bg-neutral-50 dark:border-neutral-700">
+                        <ImagePlus className="inline h-3.5 w-3.5 mr-1" />
+                        Diagram
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => handleUploadImage(q._id, e.target.files?.[0] || null)}
+                        />
+                      </label>
+                      <button
+                        onClick={() => handleReextractQuestion(q._id)}
+                        className="rounded border border-neutral-200 px-2 py-1 hover:bg-neutral-50 dark:border-neutral-700"
+                        title="Re-extract this question from original PDF"
+                      >
+                        Re-extract
+                      </button>
+                      <button
+                        onClick={() => setEditing(q)}
+                        className="rounded border border-neutral-200 px-2.5 py-1 font-medium hover:bg-neutral-50 dark:border-neutral-700"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => handleDeleteQuestion(q._id)}
+                        className="rounded p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="mt-2.5 text-sm text-neutral-900 dark:text-neutral-100 whitespace-pre-line">
+                    {q.questionText}
+                  </p>
+
+                  {q.questionImage?.storedName && (
+                    <img
+                      src={`/api/admin/tests/${id}/questions/${q._id}/image`}
+                      alt={`Question ${q.questionNumber} diagram`}
+                      className="mt-2 max-h-48 rounded border border-neutral-200 dark:border-neutral-700"
+                    />
+                  )}
+
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => (
+                      <div
+                        key={opt}
+                        className={`rounded border px-3 py-1.5 ${
+                          q.correctAnswer === opt
+                            ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/30'
+                            : 'border-neutral-200 bg-neutral-50/50 dark:border-neutral-800 dark:bg-neutral-950/50'
+                        }`}
+                      >
+                        <span className="font-semibold mr-1.5">({opt})</span>
+                        {q.options[opt] || <span className="text-red-500 italic">Missing option</span>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: ANSWER KEY & CONFIG */}
+        {tab === 'config' && (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="rounded-lg border border-neutral-200 bg-white p-5 space-y-4 dark:border-neutral-800 dark:bg-neutral-900">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-brand-600" />
+                <h3 className="text-sm font-semibold">Import Answer Key</h3>
+              </div>
+              <p className="text-xs text-neutral-500">
+                Upload an answer-key PDF or paste mappings (e.g., <code>1. A, 2. C, 3. B</code>). Missing answers are never invented.
+              </p>
+              <input
+                type="file"
+                accept="application/pdf,.pdf"
+                onChange={(e) => setAnswerKeyPdf(e.target.files?.[0] || null)}
+                className="block w-full text-xs"
+              />
+              <textarea
+                rows={4}
+                value={answerKeyText}
+                onChange={(e) => setAnswerKeyText(e.target.value)}
+                placeholder="1. A&#10;2. C&#10;3. B&#10;4. D"
+                className="w-full rounded-md border border-neutral-300 p-2.5 text-xs font-mono dark:border-neutral-700 dark:bg-neutral-950"
+              />
+              <button
+                onClick={handleImportAnswerKey}
+                className="rounded-md bg-brand-600 px-4 py-2 text-xs font-medium text-white hover:bg-brand-700"
+              >
+                Apply Answer Key
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-neutral-200 bg-white p-5 space-y-4 dark:border-neutral-800 dark:bg-neutral-900">
+              <h3 className="text-sm font-semibold">Exam Rules &amp; Marking Scheme</h3>
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className="font-medium">Marks per Correct</label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    value={marksPerCorrect}
+                    onChange={(e) => setMarksPerCorrect(Number(e.target.value))}
+                    className="mt-1 w-full rounded-md border border-neutral-300 px-3 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                  />
+                </div>
+                <div>
+                  <label className="font-medium">Negative Marks per Wrong</label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    value={negativeMarksPerWrong}
+                    onChange={(e) => setNegativeMarksPerWrong(Number(e.target.value))}
+                    className="mt-1 w-full rounded-md border border-neutral-300 px-3 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                  />
+                </div>
+                <div>
+                  <label className="font-medium">Unattempted Marks</label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    value={unattemptedMarks}
+                    onChange={(e) => setUnattemptedMarks(Number(e.target.value))}
+                    className="mt-1 w-full rounded-md border border-neutral-300 px-3 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                  />
+                </div>
+                <div>
+                  <label className="font-medium">Qualifying Score</label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    value={qualifyingScore}
+                    onChange={(e) => setQualifyingScore(e.target.value)}
+                    placeholder="Optional"
+                    className="mt-1 w-full rounded-md border border-neutral-300 px-3 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                  />
+                </div>
+                <div>
+                  <label className="font-medium">Duration (minutes)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={durationMinutes}
+                    onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                    className="mt-1 w-full rounded-md border border-neutral-300 px-3 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                  />
+                </div>
+                <div>
+                  <label className="font-medium">Result Release Mode</label>
+                  <select
+                    value={resultReleaseMode}
+                    onChange={(e) => setResultReleaseMode(e.target.value as typeof resultReleaseMode)}
+                    className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                  >
+                    <option value="immediate">Immediate</option>
+                    <option value="after_window">After Test Window</option>
+                    <option value="manual">Manual Release</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-medium">Attempt Ranking Policy</label>
+                  <select
+                    value={rankingPolicy}
+                    onChange={(e) => setRankingPolicy(e.target.value as typeof rankingPolicy)}
+                    className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                  >
+                    <option value="best">Best Score</option>
+                    <option value="first">First Attempt</option>
+                    <option value="latest">Latest Attempt</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-medium">Leaderboard Display</label>
+                  <select
+                    value={leaderboardDisplayPolicy}
+                    onChange={(e) => setLeaderboardDisplayPolicy(e.target.value as typeof leaderboardDisplayPolicy)}
+                    className="mt-1 w-full rounded-md border border-neutral-300 px-2 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                  >
+                    <option value="full_name">Full Name</option>
+                    <option value="masked">Masked Name</option>
+                    <option value="student_code">Student Code Only</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2 pt-2">
+                <button
+                  onClick={() => handleReleaseResults(!test.examConfig?.resultsReleased)}
+                  className="rounded-md border border-brand-300 bg-brand-50 px-3 py-1.5 text-xs font-medium text-brand-700 dark:border-brand-800 dark:bg-brand-950/40 dark:text-brand-300"
+                >
+                  {test.examConfig?.resultsReleased ? 'Withhold Results' : 'Release Results Now'}
+                </button>
+              </div>
+              <div className="space-y-2 text-xs">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={allowSectionNavigation}
+                    onChange={(e) => setAllowSectionNavigation(e.target.checked)}
+                  />
+                  Allow Free Section Navigation
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={shuffleQuestions}
+                    onChange={(e) => setShuffleQuestions(e.target.checked)}
+                  />
+                  Shuffle Question Order
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={revealAnswersAfterSubmit}
+                    onChange={(e) => setRevealAnswersAfterSubmit(e.target.checked)}
+                  />
+                  Reveal Answers &amp; Solutions After Submission
+                </label>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => handleSaveConfig(false)}
+                  className="rounded-md border border-neutral-300 px-3.5 py-2 text-xs font-medium dark:border-neutral-700"
+                >
+                  Save Settings
+                </button>
+                <button
+                  onClick={() => handleSaveConfig(true)}
+                  className="rounded-md bg-brand-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-brand-700"
+                >
+                  Save &amp; Apply Marks to All Questions
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB: ANALYTICS & LEADERBOARD */}
+        {tab === 'analytics' && analytics && (
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+              <div className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
+                <span className="text-neutral-500 block">Participants</span>
+                <span className="text-xl font-semibold">{analytics.summary.totalParticipants}</span>
+              </div>
+              <div className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
+                <span className="text-neutral-500 block">Highest Score</span>
+                <span className="text-xl font-semibold text-emerald-600">{analytics.summary.highestScore}</span>
+              </div>
+              <div className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
+                <span className="text-neutral-500 block">Average Score</span>
+                <span className="text-xl font-semibold">{analytics.summary.averageScore}</span>
+              </div>
+              <div className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
+                <span className="text-neutral-500 block">Lowest Score</span>
+                <span className="text-xl font-semibold text-red-600">{analytics.summary.lowestScore}</span>
+              </div>
+              <div className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
+                <span className="text-neutral-500 block">Pass %</span>
+                <span className="text-xl font-semibold">
+                  {analytics.summary.passPercentage !== null ? `${analytics.summary.passPercentage}%` : 'N/A'}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
+                <h3 className="text-sm font-semibold mb-3">Most Difficult Questions</h3>
+                <div className="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+                  {analytics.mostDifficultQuestions.map((q) => (
+                    <div key={q.questionId} className="py-2 flex items-center justify-between gap-2">
+                      <span className="truncate">
+                        <strong>Q.{q.questionNumber}</strong> ({q.section}) — {q.questionText}
+                      </span>
+                      <span className="shrink-0 font-mono text-red-600">
+                        {q.incorrectPercent}% wrong
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
+                <h3 className="text-sm font-semibold mb-3">Top Leaderboard</h3>
+                <div className="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
+                  {analytics.leaderboard.slice(0, 10).map((row) => (
+                    <div key={row.attemptId} className="py-2 flex items-center justify-between">
+                      <span>
+                        <strong className="font-mono mr-2">#{row.rank}</strong>
+                        {row.displayName}
+                      </span>
+                      <span className="font-mono font-semibold">
+                        {row.totalScore}/{row.maxScore} ({row.accuracyPercent}%)
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: ORIGINAL PDF */}
+        {tab === 'pdf' && (
+          <div className="rounded-lg border border-neutral-200 bg-white overflow-hidden dark:border-neutral-800 dark:bg-neutral-900">
+            <iframe
+              src={`/api/admin/tests/${id}/pdf`}
+              title="Original Question Paper PDF"
+              className="w-full h-[75vh]"
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Edit Question Modal */}
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/50 p-4">
+          <form
+            onSubmit={handleSaveQuestion}
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-lg border border-neutral-200 bg-white p-5 space-y-4 dark:border-neutral-800 dark:bg-neutral-900"
+          >
+            <h3 className="text-sm font-semibold">Edit Question #{editing.questionNumber}</h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div>
+                <label className="font-medium">Q. Number</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={editing.questionNumber}
+                  onChange={(e) => setEditing({ ...editing, questionNumber: Number(e.target.value) })}
+                  className="mt-1 w-full rounded-md border border-neutral-300 px-2.5 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="font-medium">Section</label>
+                <input
+                  type="text"
+                  value={editing.section}
+                  onChange={(e) => setEditing({ ...editing, section: e.target.value })}
+                  className="mt-1 w-full rounded-md border border-neutral-300 px-2.5 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                />
+              </div>
+              <div>
+                <label className="font-medium">Correct Answer</label>
+                <select
+                  value={editing.correctAnswer || ''}
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      correctAnswer: (e.target.value || null) as AnswerOption | null
+                    })
+                  }
+                  className="mt-1 w-full rounded-md border border-neutral-300 px-2.5 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                >
+                  <option value="">Not Set</option>
+                  <option value="A">Option A</option>
+                  <option value="B">Option B</option>
+                  <option value="C">Option C</option>
+                  <option value="D">Option D</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="text-xs">
+              <label className="font-medium">Question Text</label>
+              <textarea
+                rows={3}
+                required
+                value={editing.questionText}
+                onChange={(e) => setEditing({ ...editing, questionText: e.target.value })}
+                className="mt-1 w-full rounded-md border border-neutral-300 p-2.5 text-sm dark:border-neutral-700 dark:bg-neutral-950"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => (
+                <div key={opt}>
+                  <label className="font-medium">Option {opt}</label>
+                  <input
+                    type="text"
+                    value={editing.options[opt]}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        options: { ...editing.options, [opt]: e.target.value }
+                      })
+                    }
+                    className="mt-1 w-full rounded-md border border-neutral-300 px-2.5 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                  />
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap gap-4 text-xs">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editing.isBonus)}
+                  onChange={(e) => setEditing({ ...editing, isBonus: e.target.checked })}
+                />
+                Mark as Bonus Question (Full marks to all)
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editing.isExcluded)}
+                  onChange={(e) => setEditing({ ...editing, isExcluded: e.target.checked })}
+                />
+                Exclude Question from Evaluation
+              </label>
+            </div>
+
+            <div className="text-xs">
+              <label className="font-medium">Explanation (optional)</label>
+              <textarea
+                rows={2}
+                value={editing.explanation || ''}
+                onChange={(e) => setEditing({ ...editing, explanation: e.target.value })}
+                className="mt-1 w-full rounded-md border border-neutral-300 p-2 dark:border-neutral-700 dark:bg-neutral-950"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="rounded-md border border-neutral-300 px-3 py-1.5 text-xs dark:border-neutral-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 rounded-md bg-brand-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-brand-700"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {saving ? 'Saving...' : 'Save & Verify'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </AdminLayout>
+  );
+}

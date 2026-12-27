@@ -1,0 +1,840 @@
+import fs from 'fs';
+import { Response } from 'express';
+import { AuthenticatedRequest } from '../middleware/auth.js';
+import { Test, ITest } from '../models/Test.js';
+import { Question, AnswerOption } from '../models/Question.js';
+import { TestAttempt, ITestAttempt, IAttemptResult, ISectionResult } from '../models/TestAttempt.js';
+import { ViolationLog } from '../models/ViolationLog.js';
+import { AppError } from '../utils/errors.js';
+import { generateCode } from '../utils/auth.js';
+import {
+  computeRemainingSeconds,
+  lockAttemptWithReason,
+  syncAndAutoExpireAttempt
+} from '../services/attemptService.js';
+import {
+  computeTestLeaderboard,
+  evaluateAttempt,
+  isResultReleased
+} from '../services/evaluationService.js';
+import { emitToAdmins } from '../services/socketService.js';
+import { heartbeatSchema, violationSchema } from '../validators/schemas.js';
+
+function sanitizeTestForStudent(test: ITest | Record<string, unknown>) {
+  const obj = typeof (test as ITest).toObject === 'function' ? (test as ITest).toObject() : { ...test };
+  const pdf = (obj as Record<string, unknown>).pdf as Record<string, unknown> | undefined;
+  return {
+    ...obj,
+    pdf: pdf
+      ? {
+          pageCount: pdf.pageCount,
+          sizeBytes: pdf.sizeBytes,
+          originalName: pdf.originalName
+        }
+      : undefined
+  };
+}
+
+function isTestAvailableNow(test: { status: string; availableFrom?: Date; availableUntil?: Date }, now: Date) {
+  if (!['published', 'active', 'scheduled'].includes(test.status)) return false;
+  if (test.availableFrom && now < new Date(test.availableFrom)) return false;
+  if (test.availableUntil && now > new Date(test.availableUntil)) return false;
+  if (test.status === 'scheduled' && !test.availableFrom) return false;
+  return true;
+}
+
+export async function computeAndSaveAttemptResult(attempt: ITestAttempt): Promise<IAttemptResult> {
+  const test = await Test.findById(attempt.testId);
+  if (!test) {
+    throw new AppError('Test not found', 404, 'NOT_FOUND');
+  }
+  return evaluateAttempt(attempt, test, false);
+}
+
+export async function getStudentDashboard(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const now = new Date();
+  const studentId = req.user!.id;
+
+  const [tests, attempts] = await Promise.all([
+    Test.find({ status: { $in: ['published', 'active', 'scheduled'] } })
+      .populate('categoryId', 'name slug')
+      .sort({ createdAt: -1 })
+      .lean(),
+    TestAttempt.find({ studentId })
+      .populate('testId', 'title subject testCode durationMinutes examConfig pdf.pageCount')
+      .sort({ updatedAt: -1 })
+      .lean()
+  ]);
+
+  const availableTests = tests
+    .filter((t) => isTestAvailableNow(t, now))
+    .map((t) => sanitizeTestForStudent(t));
+
+  const upcomingTests = tests
+    .filter((t) => t.availableFrom && now < new Date(t.availableFrom))
+    .map((t) => sanitizeTestForStudent(t));
+
+  res.json({
+    success: true,
+    data: {
+      availableTests,
+      upcomingTests,
+      activeAttempts: attempts.filter((a) => a.status === 'in_progress'),
+      lockedAttempts: attempts.filter((a) => a.status === 'locked'),
+      completedAttempts: attempts.filter((a) => a.status === 'completed'),
+      attemptHistory: attempts
+    }
+  });
+}
+
+export async function listStudentTests(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { search = '', subject = '' } = req.query as { search?: string; subject?: string };
+  const now = new Date();
+
+  const filter: Record<string, unknown> = {
+    status: { $in: ['published', 'active', 'scheduled'] }
+  };
+
+  if (subject.trim() && subject !== 'all') {
+    filter.subject = subject.trim();
+  }
+  if (search.trim()) {
+    const regex = new RegExp(search.trim(), 'i');
+    filter.$or = [{ title: regex }, { subject: regex }, { description: regex }];
+  }
+
+  const [tests, attempts] = await Promise.all([
+    Test.find(filter).populate('categoryId', 'name slug').sort({ createdAt: -1 }).lean(),
+    TestAttempt.find({ studentId: req.user!.id }).sort({ createdAt: -1 }).lean()
+  ]);
+
+  const attemptsByTest = new Map<string, typeof attempts>();
+  for (const a of attempts) {
+    const key = a.testId.toString();
+    const list = attemptsByTest.get(key) || [];
+    list.push(a);
+    attemptsByTest.set(key, list);
+  }
+
+  const data = tests.map((t) => {
+    const myAttempts = attemptsByTest.get(t._id.toString()) || [];
+    const active = myAttempts.find((a) => a.status === 'in_progress' || a.status === 'locked');
+    return {
+      ...sanitizeTestForStudent(t),
+      isAvailableNow: isTestAvailableNow(t, now),
+      isUpcoming: Boolean(t.availableFrom && now < new Date(t.availableFrom)),
+      isExpired: Boolean(t.availableUntil && now > new Date(t.availableUntil)),
+      attemptsUsed: myAttempts.length,
+      activeAttempt: active
+        ? {
+            _id: active._id,
+            attemptCode: active.attemptCode,
+            status: active.status,
+            remainingSeconds: computeRemainingSeconds(
+              active as unknown as Parameters<typeof computeRemainingSeconds>[0],
+              now
+            )
+          }
+        : null
+    };
+  });
+
+  res.json({ success: true, data });
+}
+
+export async function getStudentTestDetails(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const test = await Test.findById(req.params.id).populate('categoryId', 'name slug').lean();
+  if (!test || !['published', 'active', 'scheduled'].includes(test.status)) {
+    throw new AppError('Mock test not found or not available.', 404, 'NOT_FOUND');
+  }
+
+  const attempts = await TestAttempt.find({
+    testId: test._id,
+    studentId: req.user!.id
+  })
+    .sort({ attemptNumber: -1 })
+    .lean();
+
+  res.json({
+    success: true,
+    data: {
+      test: sanitizeTestForStudent(test),
+      attempts,
+      isAvailableNow: isTestAvailableNow(test, new Date())
+    }
+  });
+}
+
+export async function startTestAttempt(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const test = await Test.findById(req.params.id);
+  if (!test) {
+    throw new AppError('Mock test not found.', 404, 'NOT_FOUND');
+  }
+
+  const now = new Date();
+  if (!isTestAvailableNow(test, now)) {
+    throw new AppError('This mock test is not currently available.', 403, 'TEST_UNAVAILABLE');
+  }
+
+  const existingOpen = await TestAttempt.findOne({
+    testId: test._id,
+    studentId: req.user!.id,
+    status: { $in: ['in_progress', 'locked'] }
+  });
+
+  if (existingOpen) {
+    const sync = await syncAndAutoExpireAttempt(existingOpen, test.durationMinutes * 60, now);
+    if (!sync.expired) {
+      res.json({
+        success: true,
+        data: {
+          attempt: existingOpen,
+          remainingSeconds: sync.remainingSeconds,
+          test: sanitizeTestForStudent(test)
+        }
+      });
+      return;
+    }
+    await computeAndSaveAttemptResult(existingOpen);
+    await existingOpen.save();
+  }
+
+  const previousCount = await TestAttempt.countDocuments({
+    testId: test._id,
+    studentId: req.user!.id
+  });
+
+  if (previousCount >= test.maxAttempts) {
+    throw new AppError(
+      `Maximum attempts (${test.maxAttempts}) reached for this mock test.`,
+      403,
+      'MAX_ATTEMPTS_REACHED'
+    );
+  }
+
+  const initialSeconds = test.durationMinutes * 60;
+  const attempt = await TestAttempt.create({
+    attemptCode: generateCode('ATT', 6),
+    testId: test._id,
+    studentId: req.user!.id,
+    attemptNumber: previousCount + 1,
+    status: 'in_progress',
+    startedAt: now,
+    lastResumedAt: now,
+    remainingSeconds: initialSeconds,
+    currentPage: 1,
+    currentQuestionIndex: 0,
+    fullscreenActive: false,
+    sessionId: req.user!.sessionId,
+    responses: []
+  });
+
+  emitToAdmins('attempt:started', {
+    attemptId: attempt._id.toString(),
+    attemptCode: attempt.attemptCode,
+    studentId: req.user!.id,
+    studentName: req.user!.name,
+    studentEmail: req.user!.email,
+    testId: test._id.toString(),
+    testTitle: test.title,
+    remainingSeconds: initialSeconds,
+    currentPage: 1,
+    startedAt: now
+  });
+
+  res.status(201).json({
+    success: true,
+    data: {
+      attempt,
+      remainingSeconds: initialSeconds,
+      test: sanitizeTestForStudent(test)
+    }
+  });
+}
+
+export async function listStudentAttempts(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const attempts = await TestAttempt.find({ studentId: req.user!.id })
+    .populate('testId', 'title subject testCode durationMinutes examConfig pdf.pageCount')
+    .sort({ createdAt: -1 })
+    .lean();
+
+  res.json({ success: true, data: attempts });
+}
+
+export async function getStudentAttempt(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const attempt = await TestAttempt.findOne({
+    _id: req.params.id,
+    studentId: req.user!.id
+  });
+
+  if (!attempt) {
+    throw new AppError('Attempt not found.', 404, 'NOT_FOUND');
+  }
+
+  const test = await Test.findById(attempt.testId);
+  if (!test) {
+    throw new AppError('Associated test not found.', 404, 'NOT_FOUND');
+  }
+
+  const now = new Date();
+  const sync = await syncAndAutoExpireAttempt(attempt, test.durationMinutes * 60, now);
+  if (sync.expired && !attempt.result?.totalQuestions) {
+    await computeAndSaveAttemptResult(attempt);
+    await attempt.save();
+  }
+
+  // Return sanitized questions (NEVER expose correctAnswer or explanation during active attempt!)
+  const rawQuestions = await Question.find({ testId: test._id })
+    .select('-correctAnswer -explanation')
+    .sort({ displayOrder: 1, questionNumber: 1 })
+    .lean();
+
+  const questions = rawQuestions.map((q) => ({
+    _id: q._id,
+    questionCode: q.questionCode,
+    questionNumber: q.questionNumber,
+    section: q.section,
+    questionText: q.questionText,
+    hasImage: Boolean(q.questionImage?.storedName),
+    options: q.options,
+    marks: q.marks,
+    negativeMarks: q.negativeMarks,
+    language: q.language,
+    questionType: q.questionType,
+    displayOrder: q.displayOrder
+  }));
+
+  res.json({
+    success: true,
+    data: {
+      attempt,
+      remainingSeconds: sync.remainingSeconds,
+      test: sanitizeTestForStudent(test),
+      questions
+    }
+  });
+}
+
+export async function saveQuestionResponse(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const attempt = await TestAttempt.findOne({
+    _id: req.params.id,
+    studentId: req.user!.id
+  });
+
+  if (!attempt) {
+    throw new AppError('Attempt not found.', 404, 'NOT_FOUND');
+  }
+
+  const test = await Test.findById(attempt.testId);
+  if (!test) {
+    throw new AppError('Test not found.', 404, 'NOT_FOUND');
+  }
+
+  const sync = await syncAndAutoExpireAttempt(attempt, test.durationMinutes * 60, new Date());
+  if (sync.expired) {
+    await computeAndSaveAttemptResult(attempt);
+    await attempt.save();
+    res.json({ success: true, data: { status: 'completed', autoSubmitted: true } });
+    return;
+  }
+
+  if (attempt.status !== 'in_progress') {
+    throw new AppError('Cannot save response: attempt is not active.', 403, 'ATTEMPT_NOT_ACTIVE');
+  }
+
+  const { questionId, selectedOption, markedForReview, visited, currentQuestionIndex } = req.body as {
+    questionId: string;
+    selectedOption?: AnswerOption | null;
+    markedForReview?: boolean;
+    visited?: boolean;
+    currentQuestionIndex?: number;
+  };
+
+  if (!questionId) {
+    throw new AppError('questionId is required', 400, 'VALIDATION_ERROR');
+  }
+
+  const idx = attempt.responses.findIndex((r) => r.questionId.toString() === questionId);
+  const cleanOption =
+    selectedOption && ['A', 'B', 'C', 'D'].includes(selectedOption) ? selectedOption : null;
+
+  if (idx >= 0) {
+    if (selectedOption !== undefined) attempt.responses[idx].selectedOption = cleanOption;
+    if (markedForReview !== undefined) attempt.responses[idx].markedForReview = Boolean(markedForReview);
+    if (visited !== undefined) attempt.responses[idx].visited = Boolean(visited);
+    attempt.responses[idx].updatedAt = new Date();
+  } else {
+    attempt.responses.push({
+      questionId: questionId as unknown as typeof attempt.responses[0]['questionId'],
+      selectedOption: cleanOption,
+      markedForReview: Boolean(markedForReview),
+      visited: visited !== undefined ? Boolean(visited) : true,
+      timeSpentSeconds: 0,
+      updatedAt: new Date()
+    });
+  }
+
+  if (currentQuestionIndex !== undefined) {
+    attempt.currentQuestionIndex = Math.max(0, Number(currentQuestionIndex));
+    attempt.currentPage = attempt.currentQuestionIndex + 1;
+  }
+
+  await attempt.save();
+
+  res.json({
+    success: true,
+    data: {
+      responses: attempt.responses,
+      remainingSeconds: sync.remainingSeconds
+    }
+  });
+}
+
+export async function attemptHeartbeat(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const parsed = heartbeatSchema.parse(req.body || {});
+  const attempt = await TestAttempt.findOne({
+    _id: req.params.id,
+    studentId: req.user!.id
+  });
+
+  if (!attempt) {
+    throw new AppError('Attempt not found.', 404, 'NOT_FOUND');
+  }
+
+  const test = await Test.findById(attempt.testId);
+  if (!test) {
+    throw new AppError('Test not found.', 404, 'NOT_FOUND');
+  }
+
+  const now = new Date();
+  const sync = await syncAndAutoExpireAttempt(attempt, test.durationMinutes * 60, now);
+  if (sync.expired) {
+    await computeAndSaveAttemptResult(attempt);
+    await attempt.save();
+    res.json({
+      success: true,
+      data: { status: 'completed', remainingSeconds: 0, autoSubmitted: true }
+    });
+    return;
+  }
+
+  if (attempt.status !== 'in_progress') {
+    res.json({
+      success: true,
+      data: {
+        status: attempt.status,
+        remainingSeconds: attempt.remainingSeconds,
+        lockReason: attempt.lockReason
+      }
+    });
+    return;
+  }
+
+  if (parsed.currentPage !== undefined) {
+    attempt.currentPage = parsed.currentPage;
+  }
+  if (parsed.fullscreenActive !== undefined) {
+    attempt.fullscreenActive = parsed.fullscreenActive;
+  }
+  await attempt.save();
+
+  emitToAdmins('attempt:heartbeat', {
+    attemptId: attempt._id.toString(),
+    attemptCode: attempt.attemptCode,
+    studentId: req.user!.id,
+    studentName: req.user!.name,
+    testId: test._id.toString(),
+    testTitle: test.title,
+    currentPage: attempt.currentPage,
+    totalPages: test.examConfig.totalQuestions || test.pdf.pageCount,
+    fullscreenActive: attempt.fullscreenActive,
+    remainingSeconds: sync.remainingSeconds,
+    status: attempt.status
+  });
+
+  res.json({
+    success: true,
+    data: {
+      status: attempt.status,
+      remainingSeconds: sync.remainingSeconds,
+      currentPage: attempt.currentPage,
+      fullscreenActive: attempt.fullscreenActive
+    }
+  });
+}
+
+export async function reportViolation(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const parsed = violationSchema.parse(req.body);
+  const attempt = await TestAttempt.findOne({
+    _id: req.params.id,
+    studentId: req.user!.id
+  });
+
+  if (!attempt) {
+    throw new AppError('Attempt not found.', 404, 'NOT_FOUND');
+  }
+
+  const test = await Test.findById(attempt.testId);
+  if (!test) {
+    throw new AppError('Test not found.', 404, 'NOT_FOUND');
+  }
+
+  if (attempt.status !== 'in_progress') {
+    res.json({
+      success: true,
+      data: {
+        status: attempt.status,
+        locked: attempt.status === 'locked',
+        remainingSeconds: attempt.remainingSeconds,
+        lockReason: attempt.lockReason
+      }
+    });
+    return;
+  }
+
+  const policy = test.securityPolicy;
+  let shouldLock = false;
+  let severity: 'warning' | 'critical' = 'warning';
+
+  if (parsed.type === 'TAB_SWITCH' && policy.lockOnTabSwitch) {
+    shouldLock = true;
+    severity = 'critical';
+  } else if (parsed.type === 'FULLSCREEN_EXIT' && policy.lockOnFullscreenExit) {
+    shouldLock = true;
+    severity = 'critical';
+  } else if (parsed.type === 'BACK_NAVIGATION' && policy.lockOnBackNavigation) {
+    shouldLock = true;
+    severity = 'critical';
+  } else if (parsed.type === 'WINDOW_BLUR') {
+    const blurCount = await ViolationLog.countDocuments({
+      attemptId: attempt._id,
+      type: 'WINDOW_BLUR'
+    });
+    if (blurCount + 1 >= policy.maxFocusWarnings) {
+      shouldLock = true;
+      severity = 'critical';
+    }
+  }
+
+  attempt.violationCount += 1;
+  const actionTaken = shouldLock ? 'locked' : 'warned';
+
+  await ViolationLog.create({
+    studentId: req.user!.id,
+    testId: test._id,
+    attemptId: attempt._id,
+    sessionId: req.user!.sessionId,
+    type: parsed.type,
+    severity,
+    actionTaken,
+    details: parsed.details || `Security event: ${parsed.type}`,
+    metadata: parsed.metadata
+  });
+
+  emitToAdmins('attempt:violation', {
+    attemptId: attempt._id.toString(),
+    attemptCode: attempt.attemptCode,
+    studentId: req.user!.id,
+    studentName: req.user!.name,
+    testTitle: test.title,
+    type: parsed.type,
+    severity,
+    actionTaken,
+    occurredAt: new Date()
+  });
+
+  if (shouldLock) {
+    const reason = parsed.details || `Locked due to ${parsed.type.replace(/_/g, ' ').toLowerCase()}`;
+    const remaining = await lockAttemptWithReason(attempt, reason, new Date());
+    res.json({
+      success: true,
+      data: {
+        status: 'locked',
+        locked: true,
+        lockReason: reason,
+        remainingSeconds: remaining,
+        violationCount: attempt.violationCount
+      }
+    });
+    return;
+  }
+
+  await attempt.save();
+  const remaining = computeRemainingSeconds(attempt, new Date());
+  res.json({
+    success: true,
+    data: {
+      status: attempt.status,
+      locked: false,
+      remainingSeconds: remaining,
+      violationCount: attempt.violationCount
+    }
+  });
+}
+
+export async function submitAttempt(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const attempt = await TestAttempt.findOne({
+    _id: req.params.id,
+    studentId: req.user!.id
+  });
+
+  if (!attempt) {
+    throw new AppError('Attempt not found.', 404, 'NOT_FOUND');
+  }
+
+  const test = await Test.findById(attempt.testId);
+  if (!test) {
+    throw new AppError('Test not found.', 404, 'NOT_FOUND');
+  }
+
+  if (attempt.status === 'completed') {
+    res.json({ success: true, data: attempt });
+    return;
+  }
+
+  if (attempt.status !== 'in_progress') {
+    throw new AppError(
+      `Cannot submit an attempt with status "${attempt.status}".`,
+      400,
+      'INVALID_ATTEMPT_STATE'
+    );
+  }
+
+  const now = new Date();
+  const remaining = computeRemainingSeconds(attempt, now);
+  const totalSeconds = test.durationMinutes * 60;
+
+  attempt.remainingSeconds = remaining;
+  attempt.status = 'completed';
+  attempt.submittedAt = now;
+  attempt.durationUsedSeconds = Math.max(0, totalSeconds - remaining);
+  attempt.fullscreenActive = false;
+
+  await computeAndSaveAttemptResult(attempt);
+  await attempt.save();
+
+  emitToAdmins('attempt:submitted', {
+    attemptId: attempt._id.toString(),
+    attemptCode: attempt.attemptCode,
+    studentId: req.user!.id,
+    testId: test._id.toString(),
+    autoSubmitted: false,
+    submittedAt: now
+  });
+
+  res.json({ success: true, data: attempt });
+}
+
+export async function getAttemptResult(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const attempt = await TestAttempt.findOne({
+    _id: req.params.id,
+    studentId: req.user!.id
+  });
+
+  if (!attempt) {
+    throw new AppError('Attempt not found.', 404, 'NOT_FOUND');
+  }
+
+  if (attempt.status !== 'completed') {
+    throw new AppError('Results are only available after submission.', 400, 'NOT_SUBMITTED');
+  }
+
+  const test = await Test.findById(attempt.testId);
+  if (!test) {
+    throw new AppError('Test not found.', 404, 'NOT_FOUND');
+  }
+
+  if (!attempt.result) {
+    await evaluateAttempt(attempt, test, false);
+    await attempt.save();
+  }
+
+  const released = isResultReleased(test, new Date());
+  if (!released) {
+    res.json({
+      success: true,
+      data: {
+        resultsReleased: false,
+        releaseMode: test.examConfig?.resultReleaseMode || 'manual',
+        availableUntil: test.availableUntil,
+        attempt: {
+          _id: attempt._id,
+          attemptCode: attempt.attemptCode,
+          startedAt: attempt.startedAt,
+          submittedAt: attempt.submittedAt,
+          durationUsedSeconds: attempt.durationUsedSeconds,
+          violationCount: attempt.violationCount
+        },
+        test: sanitizeTestForStudent(test),
+        revealSolutions: false,
+        questions: [],
+        ranking: null
+      }
+    });
+    return;
+  }
+
+  const revealSolutions = Boolean(
+    test.examConfig?.revealAnswersAfterSubmit && attempt.result?.hasAnswerKey
+  );
+  const questions = await Question.find({ testId: test._id })
+    .sort({ displayOrder: 1, questionNumber: 1 })
+    .lean();
+
+  const responseMap = new Map(
+    (attempt.responses || []).map((r) => [r.questionId.toString(), r.selectedOption])
+  );
+
+  const reviewQuestions = questions
+    .filter((q) => !q.isExcluded)
+    .map((q) => ({
+      _id: q._id,
+      questionNumber: q.questionNumber,
+      section: q.section,
+      questionText: q.questionText,
+      hasImage: Boolean(q.questionImage?.storedName),
+      options: q.options,
+      marks: q.marks,
+      negativeMarks: q.negativeMarks,
+      isBonus: q.isBonus,
+      selectedOption: responseMap.get(q._id.toString()) || null,
+      correctAnswer: revealSolutions ? q.correctAnswer : null,
+      acceptedAnswers: revealSolutions ? q.acceptedAnswers : [],
+      explanation: revealSolutions ? q.explanation : null
+    }));
+
+  const lb = await computeTestLeaderboard(test, req.user!.id);
+
+  res.json({
+    success: true,
+    data: {
+      resultsReleased: true,
+      attempt: {
+        _id: attempt._id,
+        attemptCode: attempt.attemptCode,
+        startedAt: attempt.startedAt,
+        submittedAt: attempt.submittedAt,
+        durationUsedSeconds: attempt.durationUsedSeconds,
+        violationCount: attempt.violationCount,
+        result: attempt.result
+      },
+      test: sanitizeTestForStudent(test),
+      revealSolutions,
+      questions: reviewQuestions,
+      ranking: {
+        rank: lb.myEntry?.rank || null,
+        totalRanked: lb.totalRanked,
+        percentile: lb.myPercentile
+      }
+    }
+  });
+}
+
+export async function getTestLeaderboard(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const test = await Test.findById(req.params.id);
+  if (!test) {
+    throw new AppError('Mock test not found', 404, 'NOT_FOUND');
+  }
+
+  if (!isResultReleased(test, new Date())) {
+    throw new AppError('Leaderboard will be available once results are released.', 403, 'RESULTS_NOT_RELEASED');
+  }
+
+  const { search = '', page = '1', limit = '20' } = req.query as {
+    search?: string;
+    page?: string;
+    limit?: string;
+  };
+
+  const lb = await computeTestLeaderboard(test, req.user!.id);
+  let filtered = lb.entries;
+  if (search.trim()) {
+    const q = search.trim().toLowerCase();
+    filtered = filtered.filter((e) => e.displayName.toLowerCase().includes(q));
+  }
+
+  const pageNum = Math.max(1, Number(page) || 1);
+  const limitNum = Math.max(1, Math.min(100, Number(limit) || 20));
+  const start = (pageNum - 1) * limitNum;
+  const paginated = filtered.slice(start, start + limitNum);
+
+  res.json({
+    success: true,
+    data: {
+      test: {
+        _id: test._id,
+        title: test.title,
+        testCode: test.testCode,
+        totalMarks: test.examConfig.totalMarks
+      },
+      myEntry: lb.myEntry,
+      myPercentile: lb.myPercentile,
+      totalRanked: lb.totalRanked,
+      totalFiltered: filtered.length,
+      page: pageNum,
+      limit: limitNum,
+      entries: paginated
+    }
+  });
+}
+
+export async function streamAttemptPdf(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const attempt = await TestAttempt.findOne({
+    _id: req.params.id,
+    studentId: req.user!.id
+  });
+
+  if (!attempt) {
+    throw new AppError('Attempt not found.', 404, 'NOT_FOUND');
+  }
+
+  const test = await Test.findById(attempt.testId);
+  if (!test) {
+    throw new AppError('Associated test not found.', 404, 'NOT_FOUND');
+  }
+
+  const sync = await syncAndAutoExpireAttempt(attempt, test.durationMinutes * 60, new Date());
+  if (sync.expired || attempt.status !== 'in_progress') {
+    throw new AppError(
+      'PDF access denied: attempt is not currently active.',
+      403,
+      'PDF_ACCESS_DENIED'
+    );
+  }
+
+  if (!fs.existsSync(test.pdf.storagePath)) {
+    throw new AppError('Test PDF file is missing from storage.', 404, 'PDF_NOT_FOUND');
+  }
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', 'inline; filename="exam-document.pdf"');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+
+  fs.createReadStream(test.pdf.storagePath).pipe(res);
+}
+
+export async function streamStudentQuestionImage(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const attempt = await TestAttempt.findOne({
+    _id: req.params.id,
+    studentId: req.user!.id
+  });
+
+  if (!attempt || !['in_progress', 'completed'].includes(attempt.status)) {
+    throw new AppError('Image access denied.', 403, 'IMAGE_ACCESS_DENIED');
+  }
+
+  const q = await Question.findOne({
+    _id: req.params.questionId,
+    testId: attempt.testId
+  });
+
+  if (!q || !q.questionImage?.storagePath || !fs.existsSync(q.questionImage.storagePath)) {
+    throw new AppError('Question image not found.', 404, 'NOT_FOUND');
+  }
+
+  res.setHeader('Content-Type', q.questionImage.mimeType || 'image/png');
+  res.setHeader('Cache-Control', 'private, max-age=300');
+  fs.createReadStream(q.questionImage.storagePath).pipe(res);
+}
