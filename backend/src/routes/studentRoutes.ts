@@ -6,6 +6,7 @@ import {
   getAttemptResult,
   getStudentAttempt,
   getStudentDashboard,
+  getStudentProfile,
   getStudentTestDetails,
   getTestLeaderboard,
   listStudentAttempts,
@@ -15,14 +16,25 @@ import {
   startTestAttempt,
   streamAttemptPdf,
   streamStudentQuestionImage,
-  submitAttempt
+  submitAttempt,
+  updateStudentProfile
 } from '../controllers/studentController.js';
+import {
+  getPublishedTimetableDetails,
+  getStudentTimetableProgress,
+  getTodayStudySchedule,
+  listPublishedTimetables,
+  streamStudentTimetablePdf,
+  updateStudentTaskProgress
+} from '../controllers/studentTimetableController.js';
 
 const router = Router();
 
 router.use(authenticate, requireRole('student'));
 
 router.get('/dashboard', asyncHandler(getStudentDashboard));
+router.get('/profile', asyncHandler(getStudentProfile));
+router.put('/profile', asyncHandler(updateStudentProfile));
 router.get('/tests', asyncHandler(listStudentTests));
 router.get('/tests/:id', asyncHandler(getStudentTestDetails));
 router.get('/tests/:id/leaderboard', asyncHandler(getTestLeaderboard));
@@ -37,5 +49,13 @@ router.post('/attempts/:id/submit', asyncHandler(submitAttempt));
 router.get('/attempts/:id/result', asyncHandler(getAttemptResult));
 router.get('/attempts/:id/pdf', asyncHandler(streamAttemptPdf));
 router.get('/attempts/:id/question-image/:questionId', asyncHandler(streamStudentQuestionImage));
+
+// Study Planner (Published Timetables & Student Progress)
+router.get('/timetables', asyncHandler(listPublishedTimetables));
+router.get('/timetables/:id', asyncHandler(getPublishedTimetableDetails));
+router.get('/timetables/:id/today', asyncHandler(getTodayStudySchedule));
+router.get('/timetables/:id/progress', asyncHandler(getStudentTimetableProgress));
+router.post('/timetables/:id/progress', asyncHandler(updateStudentTaskProgress));
+router.get('/timetables/:id/pdf', asyncHandler(streamStudentTimetablePdf));
 
 export default router;

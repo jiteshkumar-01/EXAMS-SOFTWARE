@@ -19,6 +19,11 @@ export const changePasswordSchema = z.object({
   newPassword: z.string().min(8, 'New password must be at least 8 characters').max(128)
 });
 
+export const updateProfileSchema = z.object({
+  name: z.string().trim().min(2, 'Full name must be at least 2 characters').max(100),
+  targetExam: z.string().trim().max(100).optional().default('')
+});
+
 export const securityPolicySchema = z.object({
   requireFullscreen: z.boolean().default(true),
   lockOnTabSwitch: z.boolean().default(true),
@@ -74,4 +79,38 @@ export const adminUnlockSchema = z.object({
 
 export const adminResetPasswordSchema = z.object({
   newPassword: z.string().min(8, 'Password must be at least 8 characters').max(128)
+});
+
+export const studyTaskSchema = z.object({
+  subject: z.string().trim().min(1, 'Subject is required').max(100),
+  topic: z.string().trim().min(1, 'Topic is required').max(200),
+  description: z.string().trim().max(1000).optional().default(''),
+  estimatedMinutes: z.coerce.number().int().min(1).max(720).default(30),
+  priority: z.enum(['low', 'medium', 'high']).default('medium'),
+  resourcePath: z.string().trim().max(500).optional().default('')
+});
+
+export const dailyScheduleSchema = z.object({
+  dayNumber: z.coerce.number().int().min(1).max(365),
+  date: z.string().optional(),
+  title: z.string().trim().max(150).optional().default(''),
+  tasks: z.array(studyTaskSchema).default([])
+});
+
+export const createTimetableSchema = z.object({
+  title: z.string().trim().min(2, 'Title is required').max(200),
+  examCategory: z.string().trim().min(2, 'Examination category is required').max(120),
+  description: z.string().trim().max(2000).optional().default(''),
+  startDate: z.string().min(1, 'Start date is required'),
+  endDate: z.string().min(1, 'End date is required'),
+  isPublished: z.coerce.boolean().optional().default(false),
+  dailySchedules: z.array(dailyScheduleSchema).optional()
+});
+
+export const updateTimetableSchema = createTimetableSchema.partial();
+
+export const toggleTaskProgressSchema = z.object({
+  taskId: z.string().min(1, 'taskId is required'),
+  dayNumber: z.coerce.number().int().min(1),
+  completed: z.boolean()
 });

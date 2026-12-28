@@ -1,4 +1,5 @@
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { createWorker } from 'tesseract.js';
 import { AnswerOption, ExtractionStatus, QuestionType } from '../models/Question.js';
 
 export interface ExtractedQuestionCandidate {
@@ -50,6 +51,7 @@ interface PositionedItem {
   str: string;
   x: number;
   y: number;
+  width: number;
 }
 
 interface PageTextLine {
@@ -213,17 +215,70 @@ function matchInlineAnswer(line: string): AnswerOption | null {
 }
 
 function groupItemsIntoLines(subset: PositionedItem[]): PageTextLine[] {
-  const grouped: PageTextLine[] = [];
+  const rowBuckets: Array<{ y: number; items: PositionedItem[] }> = [];
   for (const item of subset) {
-    const existing = grouped.find((g) => Math.abs(g.y - item.y) <= 4);
+    const existing = rowBuckets.find((g) => Math.abs(g.y - item.y) <= 4);
     if (existing) {
-      existing.text += ` ${item.str}`;
+      existing.items.push(item);
     } else {
-      grouped.push({ y: item.y, text: item.str });
+      rowBuckets.push({ y: item.y, items: [item] });
     }
   }
-  grouped.sort((a, b) => b.y - a.y);
-  return grouped.map((g) => ({ y: g.y, text: g.text.replace(/\s+/g, ' ').trim() })).filter((g) => Boolean(g.text));
+  rowBuckets.sort((a, b) => b.y - a.y);
+
+  const combiningOrMatraStart = /^[\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963]/;
+  const endsWithVirama = /\u094D$/;
+  const hasDevanagari = /[\u0900-\u097F]/;
+
+  return rowBuckets
+    .map((bucket) => {
+      bucket.items.sort((a, b) => a.x - b.x);
+      let lineText = '';
+      let prevItem: PositionedItem | null = null;
+      for (const it of bucket.items) {
+        const piece = it.str.normalize('NFC');
+        if (!piece) continue;
+        if (!prevItem) {
+          lineText = piece;
+        } else {
+          const gap = it.x - (prevItem.x + prevItem.width);
+          const joinTight =
+            combiningOrMatraStart.test(piece) ||
+            endsWithVirama.test(lineText) ||
+            (gap < 1.5 && (hasDevanagari.test(lineText) || hasDevanagari.test(piece)));
+          lineText += joinTight ? piece : ` ${piece}`;
+        }
+        prevItem = it;
+      }
+      return {
+        y: bucket.y,
+        text: lineText.replace(/\s+/g, ' ').trim().normalize('NFC')
+      };
+    })
+    .filter((g) => Boolean(g.text));
+}
+
+export function detectCorruptedDevanagari(text: string): { corrupted: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+  const normalized = text.normalize('NFC');
+
+  if (/\uFFFD/.test(normalized) || /[\uE000-\uF8FF]/.test(normalized)) {
+    reasons.push('BROKEN_UNICODE_GLYPHS');
+  }
+
+  // Isolated Devanagari combining matra or virama after whitespace or at start
+  if (/(?:^|\s)[\u093E-\u094F\u0901-\u0903]/.test(normalized)) {
+    reasons.push('MISPLACED_DEVANAGARI_MATRA');
+  }
+
+  // Legacy non-Unicode Hindi font (KrutiDev / Chanakya) heuristic
+  const devanagariCount = (normalized.match(/[\u0900-\u097F]/g) || []).length;
+  const legacyArtifacts = (normalized.match(/[~^`{}\[\]|\\]/g) || []).length;
+  if (devanagariCount === 0 && legacyArtifacts >= 4) {
+    reasons.push('LEGACY_FONT_ENCODING');
+  }
+
+  return { corrupted: reasons.length > 0, reasons };
 }
 
 export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<ExtractionReport> {
@@ -268,12 +323,15 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
       hasImages = false;
     }
 
-    const items: PositionedItem[] = (textContent.items as Array<{ str?: string; transform?: number[] }>)
+    const items: PositionedItem[] = (
+      textContent.items as Array<{ str?: string; transform?: number[]; width?: number }>
+    )
       .filter((it) => (it.str || '').trim().length > 0)
       .map((it) => ({
-        str: (it.str || '').trim(),
+        str: (it.str || '').trim().normalize('NFC'),
         x: it.transform ? Math.round(it.transform[4]) : 0,
-        y: it.transform ? Math.round(it.transform[5]) : 0
+        y: it.transform ? Math.round(it.transform[5]) : 0,
+        width: it.width ? Math.round(it.width) : 0
       }));
 
     const marginItems = items.filter((it) => it.y > vp.height - 55 || it.y < 55);
@@ -370,13 +428,32 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
     }
 
     // Check for any remaining suspicious metadata contamination
-    const combined = `${current.questionText} ${opts.A} ${opts.B} ${opts.C} ${opts.D}`;
+    const combined = `${current.questionText} ${opts.A} ${opts.B} ${opts.C} ${opts.D}`.normalize('NFC');
     if (detectMetadataContamination(combined)) {
       current.extraction.flags.push('SUSPICIOUS_METADATA');
       current.extraction.confidence = Math.min(current.extraction.confidence, 0.5);
       current.extraction.status = 'needs_review';
     }
 
+    const corruption = detectCorruptedDevanagari(combined);
+    if (corruption.corrupted) {
+      for (const r of corruption.reasons) {
+        if (!current.extraction.flags.includes(r)) current.extraction.flags.push(r);
+      }
+      if (!current.extraction.flags.includes('OCR_VERIFICATION_REQUIRED')) {
+        current.extraction.flags.push('OCR_VERIFICATION_REQUIRED');
+      }
+      current.extraction.confidence = Math.min(current.extraction.confidence, 0.35);
+      current.extraction.status = 'ocr_required';
+    }
+
+    current.questionText = current.questionText.normalize('NFC');
+    current.options = {
+      A: current.options.A.normalize('NFC'),
+      B: current.options.B.normalize('NFC'),
+      C: current.options.C.normalize('NFC'),
+      D: current.options.D.normalize('NFC')
+    };
     current.language = detectLanguage(combined);
     questions.push(current);
     current = null;
@@ -403,7 +480,7 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
         extraction: {
           confidence: 0.2,
           answerConfidence: 0,
-          status: 'flagged',
+          status: 'ocr_required',
           flags: ['OCR_VERIFICATION_REQUIRED', 'MISSING_OPTIONS'],
           sourcePage: pageObj.page
         }
@@ -610,4 +687,19 @@ export async function parseAnswerKeyDetailed(
     }
   }
   return map;
+}
+
+export async function runHindiOcrOnImageBuffer(
+  imageBuffer: Buffer,
+  lang = 'hin+eng'
+): Promise<{ text: string; confidence: number }> {
+  const worker = await createWorker(lang);
+  try {
+    const result = await worker.recognize(imageBuffer);
+    const text = (result.data.text || '').normalize('NFC').trim();
+    const confidence = Math.max(0, Math.min(1, (result.data.confidence || 0) / 100));
+    return { text, confidence };
+  } finally {
+    await worker.terminate();
+  }
 }

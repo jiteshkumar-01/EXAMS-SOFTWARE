@@ -37,6 +37,7 @@ import {
   getTestAnalytics,
   getTestQuestions,
   importAnswerKey,
+  ocrQuestionImage,
   reextractSingleQuestion,
   releaseTestResults,
   reprocessTestPdf,
@@ -46,6 +47,21 @@ import {
   updateQuestion,
   uploadQuestionImage
 } from '../controllers/adminQuestionController.js';
+import {
+  addDailyTask,
+  createAdminTimetable,
+  deleteAdminTimetable,
+  deleteDailyTask,
+  deleteTimetablePdf,
+  duplicateAdminTimetable,
+  getAdminTimetableById,
+  listAdminTimetables,
+  publishAdminTimetable,
+  streamAdminTimetablePdf,
+  updateAdminTimetable,
+  updateDailyTask,
+  uploadTimetablePdf
+} from '../controllers/adminTimetableController.js';
 
 const router = Router();
 
@@ -114,6 +130,7 @@ router.post('/tests/:id/questions/bulk', asyncHandler(bulkUpdateQuestions));
 router.put('/tests/:id/questions/:questionId', asyncHandler(updateQuestion));
 router.post('/tests/:id/questions/:questionId/reextract', asyncHandler(reextractSingleQuestion));
 router.post('/tests/:id/questions/:questionId/image', uploadImage.single('image'), asyncHandler(uploadQuestionImage));
+router.post('/tests/:id/questions/:questionId/ocr', uploadImage.single('image'), asyncHandler(ocrQuestionImage));
 router.get('/tests/:id/questions/:questionId/image', asyncHandler(streamAdminQuestionImage));
 router.delete('/tests/:id/questions/:questionId', asyncHandler(deleteQuestion));
 router.post('/tests/:id/answer-key', uploadPdf.single('pdf'), asyncHandler(importAnswerKey));
@@ -132,5 +149,20 @@ router.post('/attempts/:id/terminate', asyncHandler(terminateAttempt));
 // Violations & Audit Logs
 router.get('/violations', asyncHandler(getViolations));
 router.get('/audit-logs', asyncHandler(getAuditLogs));
+
+// Study Timetables Management
+router.get('/timetables', asyncHandler(listAdminTimetables));
+router.post('/timetables', uploadPdf.single('pdf'), asyncHandler(createAdminTimetable));
+router.get('/timetables/:id', asyncHandler(getAdminTimetableById));
+router.put('/timetables/:id', asyncHandler(updateAdminTimetable));
+router.delete('/timetables/:id', asyncHandler(deleteAdminTimetable));
+router.post('/timetables/:id/publish', asyncHandler(publishAdminTimetable));
+router.post('/timetables/:id/duplicate', asyncHandler(duplicateAdminTimetable));
+router.put('/timetables/:id/pdf', uploadPdf.single('pdf'), asyncHandler(uploadTimetablePdf));
+router.delete('/timetables/:id/pdf', asyncHandler(deleteTimetablePdf));
+router.get('/timetables/:id/pdf', asyncHandler(streamAdminTimetablePdf));
+router.post('/timetables/:id/days/:dayNumber/tasks', asyncHandler(addDailyTask));
+router.put('/timetables/:id/days/:dayNumber/tasks/:taskId', asyncHandler(updateDailyTask));
+router.delete('/timetables/:id/days/:dayNumber/tasks/:taskId', asyncHandler(deleteDailyTask));
 
 export default router;

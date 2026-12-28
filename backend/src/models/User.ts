@@ -9,6 +9,7 @@ export interface IUser extends Document {
   role: UserRole;
   isActive: boolean;
   studentCode?: string;
+  targetExam?: string;
   lastLoginAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -22,6 +23,7 @@ const userSchema = new Schema<IUser>(
     role: { type: String, enum: ['admin', 'student'], default: 'student', index: true },
     isActive: { type: Boolean, default: true, index: true },
     studentCode: { type: String, sparse: true, unique: true },
+    targetExam: { type: String, trim: true, maxlength: 100, default: '' },
     lastLoginAt: { type: Date }
   },
   { timestamps: true }

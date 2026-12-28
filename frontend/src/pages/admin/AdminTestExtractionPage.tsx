@@ -14,6 +14,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
+import { PdfPageCropper } from '../../components/admin/PdfPageCropper';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
 import { TableSkeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../contexts/ToastContext';
@@ -59,9 +60,10 @@ export function AdminTestExtractionPage() {
       durationUsedSeconds: number;
     }>;
   } | null>(null);
-  const [filterStatus, setFilterStatus] = useState<'all' | 'needs_review' | 'verified'>('all');
+  const [filterStatus, setFilterStatus] = useState<'all' | 'needs_review' | 'ocr_required' | 'verified'>('all');
   const [filterSection, setFilterSection] = useState('all');
   const [editing, setEditing] = useState<Question | null>(null);
+  const [showPdfCropper, setShowPdfCropper] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Answer key state
@@ -131,9 +133,11 @@ export function AdminTestExtractionPage() {
 
   const filteredQuestions = useMemo(() => {
     return questions.filter((q) => {
+      const st = q.extraction?.status;
       if (filterSection !== 'all' && q.section !== filterSection) return false;
-      if (filterStatus === 'needs_review' && q.extraction?.status === 'verified') return false;
-      if (filterStatus === 'verified' && q.extraction?.status !== 'verified') return false;
+      if (filterStatus === 'ocr_required' && st !== 'ocr_required' && st !== 'flagged') return false;
+      if (filterStatus === 'needs_review' && st !== 'needs_review') return false;
+      if (filterStatus === 'verified' && st !== 'verified') return false;
       return true;
     });
   }, [questions, filterSection, filterStatus]);
@@ -181,9 +185,10 @@ export function AdminTestExtractionPage() {
           isBonus: Boolean(editing.isBonus),
           isExcluded: Boolean(editing.isExcluded),
           explanation: editing.explanation || '',
+          language: editing.language || 'en',
           marks: editing.marks,
           negativeMarks: editing.negativeMarks,
-          status: 'verified',
+          status: editing.extraction?.status || 'verified',
           confirmRecalculate
         }
       );
@@ -383,7 +388,10 @@ export function AdminTestExtractionPage() {
   }
 
   const summary = test.extractionSummary;
-  const reviewCount = questions.filter((q) => q.extraction?.status !== 'verified').length;
+  const reviewCount = questions.filter((q) => q.extraction?.status === 'needs_review').length;
+  const ocrCount = questions.filter(
+    (q) => q.extraction?.status === 'ocr_required' || q.extraction?.status === 'flagged'
+  ).length;
 
   return (
     <AdminLayout title={`Extraction Studio — ${test.title}`}>
@@ -454,8 +462,8 @@ export function AdminTestExtractionPage() {
           </div>
           <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
             <span className="text-neutral-500 block">Needs Review</span>
-            <span className={`text-lg font-semibold ${reviewCount > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
-              {reviewCount}
+            <span className={`text-lg font-semibold ${reviewCount + ocrCount > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+              {reviewCount + ocrCount}
             </span>
           </div>
         </div>
@@ -509,7 +517,8 @@ export function AdminTestExtractionPage() {
                 >
                   <option value="all">All Questions ({questions.length})</option>
                   <option value="needs_review">Needs Review ({reviewCount})</option>
-                  <option value="verified">Verified ({questions.length - reviewCount})</option>
+                  <option value="ocr_required">OCR Required ({ocrCount})</option>
+                  <option value="verified">Verified ({questions.length - reviewCount - ocrCount})</option>
                 </select>
                 <select
                   value={filterSection}
@@ -558,8 +567,20 @@ export function AdminTestExtractionPage() {
                     <div className="flex items-center gap-2 text-xs">
                       <span className="font-mono font-semibold text-brand-600">Q.{q.questionNumber}</span>
                       <Badge variant="neutral">{q.section}</Badge>
-                      <Badge variant={q.extraction?.status === 'verified' ? 'green' : 'amber'}>
-                        {q.extraction?.status === 'verified' ? 'Verified' : 'Needs Review'}
+                      <Badge
+                        variant={
+                          q.extraction?.status === 'verified'
+                            ? 'green'
+                            : q.extraction?.status === 'ocr_required' || q.extraction?.status === 'flagged'
+                            ? 'red'
+                            : 'amber'
+                        }
+                      >
+                        {q.extraction?.status === 'verified'
+                          ? 'Verified'
+                          : q.extraction?.status === 'ocr_required' || q.extraction?.status === 'flagged'
+                          ? 'OCR Required'
+                          : 'Needs Review'}
                       </Badge>
                       {q.correctAnswer && (
                         <Badge variant="blue">Ans: {q.correctAnswer}</Badge>
@@ -589,7 +610,15 @@ export function AdminTestExtractionPage() {
                         Re-extract
                       </button>
                       <button
-                        onClick={() => setEditing(q)}
+                        onClick={() => {
+                          setEditing(q);
+                          setShowPdfCropper(
+                            q.extraction?.status === 'ocr_required' ||
+                              q.extraction?.status === 'flagged' ||
+                              q.language === 'hi' ||
+                              q.language === 'bilingual'
+                          );
+                        }}
                         className="rounded border border-neutral-200 px-2.5 py-1 font-medium hover:bg-neutral-50 dark:border-neutral-700"
                       >
                         Edit
@@ -890,13 +919,44 @@ export function AdminTestExtractionPage() {
 
       {/* Edit Question Modal */}
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/60 p-4">
           <form
             onSubmit={handleSaveQuestion}
-            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-lg border border-neutral-200 bg-white p-5 space-y-4 dark:border-neutral-800 dark:bg-neutral-900"
+            className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-lg border border-neutral-200 bg-white p-5 space-y-4 dark:border-neutral-800 dark:bg-neutral-900"
           >
-            <h3 className="text-sm font-semibold">Edit Question #{editing.questionNumber}</h3>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">Edit Question #{editing.questionNumber}</h3>
+              <button
+                type="button"
+                onClick={() => setShowPdfCropper((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-brand-300 bg-brand-50 px-3 py-1 text-xs font-medium text-brand-700 hover:bg-brand-100 dark:border-brand-800 dark:bg-brand-950/40 dark:text-brand-300"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                {showPdfCropper ? 'Hide Original PDF & Hindi OCR' : 'Original PDF Page & Hindi OCR / Crop'}
+              </button>
+            </div>
+
+            {showPdfCropper && id && (
+              <PdfPageCropper
+                testId={id}
+                questionId={editing._id}
+                initialPage={editing.extraction?.sourcePage || 1}
+                totalPages={test.pdf.pageCount}
+                onOcrText={(ocrText) =>
+                  setEditing((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          questionText: ocrText
+                        }
+                      : null
+                  )
+                }
+                onDiagramAttached={() => loadData()}
+              />
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs">
               <div>
                 <label className="font-medium">Q. Number</label>
                 <input
@@ -933,6 +993,45 @@ export function AdminTestExtractionPage() {
                   <option value="B">Option B</option>
                   <option value="C">Option C</option>
                   <option value="D">Option D</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-medium">Language</label>
+                <select
+                  value={editing.language || 'en'}
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      language: e.target.value as Question['language']
+                    })
+                  }
+                  className="mt-1 w-full rounded-md border border-neutral-300 px-2.5 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                >
+                  <option value="en">English</option>
+                  <option value="hi">Hindi (हिंदी)</option>
+                  <option value="bilingual">Bilingual</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-medium">Status</label>
+                <select
+                  value={editing.extraction?.status || 'verified'}
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      extraction: {
+                        confidence: editing.extraction?.confidence ?? 1,
+                        flags: editing.extraction?.flags ?? [],
+                        sourcePage: editing.extraction?.sourcePage ?? 1,
+                        status: e.target.value as NonNullable<Question['extraction']>['status']
+                      }
+                    })
+                  }
+                  className="mt-1 w-full rounded-md border border-neutral-300 px-2.5 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                >
+                  <option value="verified">Verified</option>
+                  <option value="needs_review">Needs Review</option>
+                  <option value="ocr_required">OCR Required</option>
                 </select>
               </div>
             </div>

@@ -2,7 +2,7 @@ import mongoose, { Schema, Document, Types } from 'mongoose';
 
 export type AnswerOption = 'A' | 'B' | 'C' | 'D';
 export type QuestionType = 'mcq' | 'image_mcq';
-export type ExtractionStatus = 'verified' | 'needs_review' | 'flagged';
+export type ExtractionStatus = 'verified' | 'needs_review' | 'flagged' | 'ocr_required';
 
 export interface IQuestion extends Document {
   testId: Types.ObjectId;
@@ -87,7 +87,7 @@ const questionSchema = new Schema<IQuestion>(
       answerConfidence: { type: Number, default: 0, min: 0, max: 1 },
       status: {
         type: String,
-        enum: ['verified', 'needs_review', 'flagged'],
+        enum: ['verified', 'needs_review', 'flagged', 'ocr_required'],
         default: 'verified'
       },
       flags: { type: [String], default: [] },

@@ -7,6 +7,7 @@ export interface User {
   email: string;
   role: UserRole;
   studentCode?: string;
+  targetExam?: string;
   isActive: boolean;
   lastLoginAt?: string;
   createdAt?: string;
@@ -96,7 +97,7 @@ export interface Question {
   extraction?: {
     confidence: number;
     answerConfidence?: number;
-    status: 'verified' | 'needs_review' | 'flagged';
+    status: 'verified' | 'needs_review' | 'flagged' | 'ocr_required';
     flags: string[];
     sourcePage: number;
   };
@@ -253,4 +254,52 @@ export interface AdminDashboardData {
     monthlyActivity: Array<{ label: string; count: number }>;
     statusBreakdown: Array<{ status: string; count: number }>;
   };
+}
+
+export type TaskPriority = 'low' | 'medium' | 'high';
+
+export interface StudyTask {
+  _id: string;
+  subject: string;
+  topic: string;
+  description: string;
+  estimatedMinutes: number;
+  priority: TaskPriority;
+  resourcePath?: string;
+}
+
+export interface DailySchedule {
+  dayNumber: number;
+  date?: string;
+  title?: string;
+  tasks: StudyTask[];
+}
+
+export interface StudyTimetable {
+  _id: string;
+  title: string;
+  examCategory: string;
+  description: string;
+  startDate: string;
+  endDate: string;
+  totalDays: number;
+  hasPdf?: boolean;
+  pdf?: {
+    originalName: string;
+    sizeBytes: number;
+    pageCount: number;
+  };
+  dailySchedules: DailySchedule[];
+  isPublished: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudentTimetableSummary extends StudyTimetable {
+  totalTasks: number;
+  completedTasksCount: number;
+  completionPercent: number;
+  currentDayNumber: number;
+  isUpcoming: boolean;
+  isExpired: boolean;
 }

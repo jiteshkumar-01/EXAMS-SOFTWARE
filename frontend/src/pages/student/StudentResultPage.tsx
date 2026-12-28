@@ -1,13 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Award,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
+  Eye,
   Lock,
   MinusCircle,
   Trophy,
+  X,
   XCircle
 } from 'lucide-react';
 import { StudentLayout } from '../../components/layout/StudentLayout';
@@ -45,6 +49,7 @@ interface ResultResponse {
     marks: number;
     negativeMarks: number;
     isBonus?: boolean;
+    language?: 'en' | 'hi' | 'bilingual';
     selectedOption: AnswerOption | null;
     correctAnswer: AnswerOption | null;
     acceptedAnswers?: AnswerOption[];
@@ -52,10 +57,23 @@ interface ResultResponse {
   }>;
 }
 
+type QuestionFilter = 'all' | 'incorrect' | 'correct' | 'skipped';
+
+function getQuestionStatus(q: ResultResponse['questions'][number]) {
+  const accepted = new Set<string>(q.acceptedAnswers || []);
+  if (q.correctAnswer) accepted.add(q.correctAnswer);
+  if (q.isBonus) return { kind: 'bonus' as const, accepted };
+  if (!q.selectedOption) return { kind: 'skipped' as const, accepted };
+  if (accepted.has(q.selectedOption)) return { kind: 'correct' as const, accepted };
+  return { kind: 'incorrect' as const, accepted };
+}
+
 export function StudentResultPage() {
   const { id } = useParams<{ id: string }>();
   const [data, setData] = useState<ResultResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<QuestionFilter>('all');
+  const [reviewIndex, setReviewIndex] = useState<number | null>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -64,6 +82,57 @@ export function StudentResultPage() {
       .then(setData)
       .finally(() => setLoading(false));
   }, [id]);
+
+  const filterCounts = useMemo(() => {
+    const list = data?.questions || [];
+    let correct = 0;
+    let incorrect = 0;
+    let skipped = 0;
+    for (const q of list) {
+      const st = getQuestionStatus(q);
+      if (st.kind === 'correct' || st.kind === 'bonus') correct++;
+      else if (st.kind === 'incorrect') incorrect++;
+      else skipped++;
+    }
+    return { all: list.length, correct, incorrect, skipped };
+  }, [data?.questions]);
+
+  const filteredQuestions = useMemo(() => {
+    const list = data?.questions || [];
+    if (filter === 'all') return list;
+    return list.filter((q) => {
+      const st = getQuestionStatus(q);
+      if (filter === 'correct') return st.kind === 'correct' || st.kind === 'bonus';
+      if (filter === 'incorrect') return st.kind === 'incorrect';
+      return st.kind === 'skipped';
+    });
+  }, [data?.questions, filter]);
+
+  const activeReviewQuestion =
+    reviewIndex !== null && reviewIndex >= 0 && reviewIndex < filteredQuestions.length
+      ? filteredQuestions[reviewIndex]
+      : null;
+
+  const handleCloseReview = useCallback(() => setReviewIndex(null), []);
+  const handlePrevReview = useCallback(() => {
+    setReviewIndex((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
+  }, []);
+  const handleNextReview = useCallback(() => {
+    setReviewIndex((prev) =>
+      prev !== null && prev < filteredQuestions.length - 1 ? prev + 1 : prev
+    );
+  }, [filteredQuestions.length]);
+
+  useEffect(() => {
+    if (reviewIndex === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleCloseReview();
+      else if (e.key === 'ArrowLeft') handlePrevReview();
+      else if (e.key === 'ArrowRight') handleNextReview();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [reviewIndex, handleCloseReview, handlePrevReview, handleNextReview]);
 
   if (loading || !data) {
     return (
@@ -225,8 +294,39 @@ export function StudentResultPage() {
         {/* Question-wise Analysis Table */}
         {revealSolutions && (
           <div className="rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900 overflow-hidden">
-            <div className="border-b border-neutral-200 px-4 py-3 dark:border-neutral-800">
-              <h3 className="text-sm font-semibold">Question-Wise Analysis &amp; Solutions</h3>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3 dark:border-neutral-800">
+              <div>
+                <h3 className="text-sm font-semibold">Question-Wise Analysis &amp; Solutions</h3>
+                <p className="text-[11px] text-neutral-500">
+                  Click the eye icon on any question to inspect the full question, options, and explanation.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {(
+                  [
+                    { key: 'all', label: 'All Questions', count: filterCounts.all },
+                    { key: 'incorrect', label: 'Incorrect Questions', count: filterCounts.incorrect },
+                    { key: 'correct', label: 'Correct Questions', count: filterCounts.correct },
+                    { key: 'skipped', label: 'Skipped Questions', count: filterCounts.skipped }
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      setFilter(item.key);
+                      setReviewIndex(null);
+                    }}
+                    className={`rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+                      filter === item.key
+                        ? 'bg-brand-600 text-white'
+                        : 'border border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700'
+                    }`}
+                  >
+                    {item.label} ({item.count})
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -238,50 +338,290 @@ export function StudentResultPage() {
                     <th className="px-4 py-2.5 font-medium">Correct Answer</th>
                     <th className="px-4 py-2.5 font-medium">Status</th>
                     <th className="px-4 py-2.5 font-medium">Marks</th>
+                    <th className="px-4 py-2.5 font-medium text-right">Review</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                  {questions.map((q) => {
-                    const accepted = new Set<string>(q.acceptedAnswers || []);
-                    if (q.correctAnswer) accepted.add(q.correctAnswer);
-                    const isCorrect = q.isBonus || (q.selectedOption && accepted.has(q.selectedOption));
-                    const marksObtained = q.isBonus
-                      ? `+${q.marks}`
-                      : !q.selectedOption
-                      ? '0'
-                      : isCorrect
-                      ? `+${q.marks}`
-                      : `-${q.negativeMarks}`;
+                  {filteredQuestions.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-neutral-500">
+                        No questions match the selected filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredQuestions.map((q, idx) => {
+                      const { kind, accepted } = getQuestionStatus(q);
+                      const marksObtained =
+                        kind === 'bonus'
+                          ? `+${q.marks}`
+                          : kind === 'skipped'
+                          ? '0'
+                          : kind === 'correct'
+                          ? `+${q.marks}`
+                          : `-${q.negativeMarks}`;
 
-                    return (
-                      <tr key={q._id}>
-                        <td className="px-4 py-2.5 font-mono font-semibold">Q.{q.questionNumber}</td>
-                        <td className="px-4 py-2.5">{q.section}</td>
-                        <td className="px-4 py-2.5 font-mono">{q.selectedOption || '—'}</td>
-                        <td className="px-4 py-2.5 font-mono font-semibold text-emerald-600">
-                          {q.isBonus ? 'BONUS' : Array.from(accepted).join(', ') || '—'}
-                        </td>
-                        <td className="px-4 py-2.5">
-                          {q.isBonus ? (
-                            <Badge variant="blue">Bonus</Badge>
-                          ) : !q.selectedOption ? (
-                            <Badge variant="neutral">Unattempted</Badge>
-                          ) : isCorrect ? (
-                            <Badge variant="green">Correct</Badge>
-                          ) : (
-                            <Badge variant="red">Incorrect</Badge>
-                          )}
-                        </td>
-                        <td className="px-4 py-2.5 font-mono">{marksObtained}</td>
-                      </tr>
-                    );
-                  })}
+                      return (
+                        <tr
+                          key={q._id}
+                          onClick={() => setReviewIndex(idx)}
+                          className={`cursor-pointer transition-colors hover:bg-neutral-50 dark:hover:bg-neutral-800/50 ${
+                            kind === 'incorrect'
+                              ? 'bg-red-50/30 dark:bg-red-950/10'
+                              : ''
+                          }`}
+                        >
+                          <td className="px-4 py-2.5 font-mono font-semibold">Q.{q.questionNumber}</td>
+                          <td className="px-4 py-2.5">{q.section}</td>
+                          <td className="px-4 py-2.5 font-mono">
+                            {q.selectedOption ? (
+                              <span
+                                className={
+                                  kind === 'incorrect'
+                                    ? 'font-semibold text-red-600 dark:text-red-400'
+                                    : kind === 'correct'
+                                    ? 'font-semibold text-emerald-600 dark:text-emerald-400'
+                                    : ''
+                                }
+                              >
+                                {q.selectedOption}
+                              </span>
+                            ) : (
+                              <span className="text-neutral-400">Skipped</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                            {q.isBonus ? 'BONUS' : Array.from(accepted).join(', ') || '—'}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            {kind === 'bonus' ? (
+                              <Badge variant="blue">Bonus</Badge>
+                            ) : kind === 'skipped' ? (
+                              <Badge variant="neutral">Skipped</Badge>
+                            ) : kind === 'correct' ? (
+                              <Badge variant="green">Correct</Badge>
+                            ) : (
+                              <Badge variant="red">Incorrect</Badge>
+                            )}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono">{marksObtained}</td>
+                          <td className="px-4 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setReviewIndex(idx);
+                              }}
+                              aria-label={`View Question ${q.questionNumber}`}
+                              title="View Question"
+                              className="inline-flex items-center gap-1 rounded-md border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 hover:border-brand-500 hover:text-brand-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:border-brand-500 dark:hover:text-brand-400"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              <span className="hidden sm:inline">View</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
           </div>
         )}
       </div>
+
+      {/* Question Review Modal */}
+      {activeReviewQuestion && (() => {
+        const q = activeReviewQuestion;
+        const { kind, accepted } = getQuestionStatus(q);
+        const marksObtained =
+          kind === 'bonus'
+            ? `+${q.marks}`
+            : kind === 'skipped'
+            ? '0'
+            : kind === 'correct'
+            ? `+${q.marks}`
+            : `-${q.negativeMarks}`;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/70 p-4 backdrop-blur-xs"
+            onClick={handleCloseReview}
+          >
+            <div
+              className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-2xl dark:border-neutral-800 dark:bg-neutral-900"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal Header */}
+              <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3.5 dark:border-neutral-800">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-sm font-bold text-brand-600">
+                    Question {q.questionNumber}
+                  </span>
+                  <Badge variant="neutral">{q.section}</Badge>
+                  {kind === 'bonus' ? (
+                    <Badge variant="blue">Bonus</Badge>
+                  ) : kind === 'skipped' ? (
+                    <Badge variant="neutral">Skipped</Badge>
+                  ) : kind === 'correct' ? (
+                    <Badge variant="green">Correct</Badge>
+                  ) : (
+                    <Badge variant="red">Incorrect</Badge>
+                  )}
+                  <span className="font-mono text-xs text-neutral-500">
+                    Marks: {marksObtained}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCloseReview}
+                  aria-label="Close Review"
+                  className="rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Modal Body */}
+              <div className="flex-1 overflow-y-auto p-5 space-y-5">
+                <div className="rounded-lg border border-neutral-200 bg-neutral-50/70 p-4 dark:border-neutral-800 dark:bg-neutral-950/60">
+                  <p className="text-sm leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line">
+                    {q.questionText}
+                  </p>
+                  {q.hasImage && (
+                    <div className="mt-3">
+                      <img
+                        src={`/api/student/attempts/${attempt._id}/question-image/${q._id}`}
+                        alt={`Question ${q.questionNumber} diagram`}
+                        className="max-h-72 rounded-md border border-neutral-200 bg-white dark:border-neutral-700"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Options */}
+                <div className="space-y-2.5">
+                  {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => {
+                    const isCorrectOpt = accepted.has(opt);
+                    const isSelectedOpt = q.selectedOption === opt;
+                    const isWrongSelected = isSelectedOpt && !isCorrectOpt && !q.isBonus;
+
+                    let cardClass =
+                      'border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900';
+                    if (isCorrectOpt) {
+                      cardClass =
+                        'border-emerald-500 bg-emerald-50/80 dark:border-emerald-600 dark:bg-emerald-950/40';
+                    } else if (isWrongSelected) {
+                      cardClass =
+                        'border-red-500 bg-red-50/80 dark:border-red-600 dark:bg-red-950/40';
+                    }
+
+                    return (
+                      <div
+                        key={opt}
+                        className={`flex items-start justify-between gap-3 rounded-lg border p-3.5 text-sm ${cardClass}`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <span
+                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-xs font-bold ${
+                              isCorrectOpt
+                                ? 'bg-emerald-600 text-white'
+                                : isWrongSelected
+                                ? 'bg-red-600 text-white'
+                                : 'bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'
+                            }`}
+                          >
+                            {opt}
+                          </span>
+                          <span className="pt-0.5 text-neutral-900 dark:text-neutral-100 whitespace-pre-line">
+                            {q.options[opt] || '—'}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {isSelectedOpt && (
+                            <Badge variant={isCorrectOpt || q.isBonus ? 'green' : 'red'}>
+                              Your Answer
+                            </Badge>
+                          )}
+                          {isCorrectOpt && (
+                            <Badge variant="green">Correct Answer</Badge>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Answer Summary for Skipped / Incorrect */}
+                <div className="flex flex-wrap items-center gap-4 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-xs dark:border-neutral-800 dark:bg-neutral-950">
+                  <div>
+                    <span className="text-neutral-500">Your Answer: </span>
+                    <span className="font-mono font-semibold">
+                      {q.selectedOption ? q.selectedOption : 'Skipped (Not Attempted)'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-neutral-500">Correct Answer: </span>
+                    <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                      {q.isBonus ? 'BONUS' : Array.from(accepted).join(', ') || 'Not Available'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Explanation */}
+                <div className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950/40">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 mb-1.5">
+                    Explanation
+                  </h4>
+                  {q.explanation && q.explanation.trim() ? (
+                    <p className="text-sm leading-relaxed text-neutral-800 dark:text-neutral-200 whitespace-pre-line">
+                      {q.explanation}
+                    </p>
+                  ) : (
+                    <p className="text-xs italic text-neutral-500">
+                      No explanation has been provided for this question.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Modal Footer */}
+              <div className="flex items-center justify-between border-t border-neutral-200 bg-neutral-50 px-5 py-3 dark:border-neutral-800 dark:bg-neutral-950">
+                <span className="text-xs text-neutral-500">
+                  Showing {reviewIndex! + 1} of {filteredQuestions.length}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePrevReview}
+                    disabled={reviewIndex === 0}
+                    className="inline-flex items-center gap-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    Previous Question
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNextReview}
+                    disabled={reviewIndex === filteredQuestions.length - 1}
+                    className="inline-flex items-center gap-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200"
+                  >
+                    Next Question
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCloseReview}
+                    className="rounded-md bg-brand-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-brand-700"
+                  >
+                    Close Review
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </StudentLayout>
   );
 }

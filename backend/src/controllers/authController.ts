@@ -45,7 +45,9 @@ async function createSessionAndRespond(req: Request, res: Response, user: Instan
         email: user.email,
         role: user.role,
         studentCode: user.studentCode,
-        isActive: user.isActive
+        targetExam: user.targetExam || '',
+        isActive: user.isActive,
+        createdAt: user.createdAt
       },
       token
     }
@@ -120,6 +122,7 @@ export async function getMe(req: AuthenticatedRequest, res: Response): Promise<v
       email: user.email,
       role: user.role,
       studentCode: user.studentCode,
+      targetExam: user.targetExam || '',
       isActive: user.isActive,
       lastLoginAt: user.lastLoginAt,
       createdAt: user.createdAt

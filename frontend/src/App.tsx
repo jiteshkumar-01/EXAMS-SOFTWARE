@@ -12,7 +12,9 @@ import { AdminTestExtractionPage } from './pages/admin/AdminTestExtractionPage';
 import { AdminLockedPage } from './pages/admin/AdminLockedPage';
 import { AdminLiveMonitorPage } from './pages/admin/AdminLiveMonitorPage';
 import { AdminStudentsPage } from './pages/admin/AdminStudentsPage';
+import { AdminTimetablesPage } from './pages/admin/AdminTimetablesPage';
 import { StudentDashboardPage } from './pages/student/StudentDashboardPage';
+import { StudentStudyPlannerPage } from './pages/student/StudentStudyPlannerPage';
 import { StudentHistoryPage } from './pages/student/StudentHistoryPage';
 import { StudentProfilePage } from './pages/student/StudentProfilePage';
 import { StudentExamPage } from './pages/student/StudentExamPage';
@@ -95,6 +97,14 @@ export function App() {
                   </ProtectedRoute>
                 }
               />
+              <Route
+                path="/admin/timetables"
+                element={
+                  <ProtectedRoute role="admin">
+                    <AdminTimetablesPage />
+                  </ProtectedRoute>
+                }
+              />
 
               {/* Student Routes */}
               <Route
@@ -110,6 +120,14 @@ export function App() {
                 element={
                   <ProtectedRoute role="student">
                     <StudentDashboardPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/student/study-planner"
+                element={
+                  <ProtectedRoute role="student">
+                    <StudentStudyPlannerPage />
                   </ProtectedRoute>
                 }
               />

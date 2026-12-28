@@ -2,6 +2,7 @@ import fs from 'fs';
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { Test, ITest } from '../models/Test.js';
+import { User } from '../models/User.js';
 import { Question, AnswerOption } from '../models/Question.js';
 import { TestAttempt, ITestAttempt, IAttemptResult, ISectionResult } from '../models/TestAttempt.js';
 import { ViolationLog } from '../models/ViolationLog.js';
@@ -18,7 +19,7 @@ import {
   isResultReleased
 } from '../services/evaluationService.js';
 import { emitToAdmins } from '../services/socketService.js';
-import { heartbeatSchema, violationSchema } from '../validators/schemas.js';
+import { heartbeatSchema, updateProfileSchema, violationSchema } from '../validators/schemas.js';
 
 function sanitizeTestForStudent(test: ITest | Record<string, unknown>) {
   const obj = typeof (test as ITest).toObject === 'function' ? (test as ITest).toObject() : { ...test };
@@ -697,6 +698,7 @@ export async function getAttemptResult(req: AuthenticatedRequest, res: Response)
       marks: q.marks,
       negativeMarks: q.negativeMarks,
       isBonus: q.isBonus,
+      language: q.language,
       selectedOption: responseMap.get(q._id.toString()) || null,
       correctAnswer: revealSolutions ? q.correctAnswer : null,
       acceptedAnswers: revealSolutions ? q.acceptedAnswers : [],
@@ -837,4 +839,174 @@ export async function streamStudentQuestionImage(req: AuthenticatedRequest, res:
   res.setHeader('Content-Type', q.questionImage.mimeType || 'image/png');
   res.setHeader('Cache-Control', 'private, max-age=300');
   fs.createReadStream(q.questionImage.storagePath).pipe(res);
+}
+
+export async function getStudentProfile(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const user = await User.findById(req.user!.id).select('-passwordHash').lean();
+  if (!user) {
+    throw new AppError('User not found.', 404, 'NOT_FOUND');
+  }
+
+  const completedAttempts = await TestAttempt.find({
+    studentId: req.user!.id,
+    status: 'completed'
+  })
+    .populate('testId', 'title subject testCode')
+    .sort({ submittedAt: -1, updatedAt: -1 })
+    .lean();
+
+  const totalAttempts = completedAttempts.length;
+  let evaluatedCount = 0;
+  let sumScore = 0;
+  let highestScore: number | null = null;
+  let sumAccuracy = 0;
+  let totalCorrect = 0;
+  let totalIncorrect = 0;
+  let totalStudyTimeSeconds = 0;
+  let bestAttempt: {
+    attemptId: string;
+    attemptCode: string;
+    testTitle: string;
+    subject: string;
+    totalScore: number;
+    maxScore: number;
+    accuracyPercent: number;
+    submittedAt?: Date;
+  } | null = null;
+
+  const sectionTotals = new Map<
+    string,
+    { totalQuestions: number; attempted: number; correct: number; incorrect: number; score: number; maxScore: number }
+  >();
+
+  for (const att of completedAttempts) {
+    totalStudyTimeSeconds += att.durationUsedSeconds || 0;
+    const testObj = att.testId as unknown as { title?: string; subject?: string } | null;
+    const r = att.result;
+    if (r && r.hasAnswerKey) {
+      evaluatedCount++;
+      sumScore += r.totalScore;
+      sumAccuracy += r.accuracyPercent;
+      totalCorrect += r.correct;
+      totalIncorrect += r.incorrect;
+
+      if (highestScore === null || r.totalScore > highestScore) {
+        highestScore = r.totalScore;
+        bestAttempt = {
+          attemptId: att._id.toString(),
+          attemptCode: att.attemptCode,
+          testTitle: testObj?.title || 'Mock Test',
+          subject: testObj?.subject || 'General',
+          totalScore: r.totalScore,
+          maxScore: r.maxScore,
+          accuracyPercent: r.accuracyPercent,
+          submittedAt: att.submittedAt
+        };
+      }
+
+      for (const sec of r.sectionWise || []) {
+        const prev = sectionTotals.get(sec.section) || {
+          totalQuestions: 0,
+          attempted: 0,
+          correct: 0,
+          incorrect: 0,
+          score: 0,
+          maxScore: 0
+        };
+        prev.totalQuestions += sec.total || 0;
+        prev.attempted += sec.attempted || 0;
+        prev.correct += sec.correct || 0;
+        prev.incorrect += sec.incorrect || 0;
+        prev.score += sec.score || 0;
+        prev.maxScore += sec.maxScore || 0;
+        sectionTotals.set(sec.section, prev);
+      }
+    }
+  }
+
+  const recentAttempts = completedAttempts.slice(0, 10).map((att) => {
+    const testObj = att.testId as unknown as { title?: string; subject?: string; testCode?: string } | null;
+    return {
+      attemptId: att._id.toString(),
+      attemptCode: att.attemptCode,
+      testTitle: testObj?.title || 'Mock Test',
+      subject: testObj?.subject || 'General',
+      hasAnswerKey: Boolean(att.result?.hasAnswerKey),
+      totalScore: att.result?.totalScore ?? 0,
+      maxScore: att.result?.maxScore ?? 0,
+      accuracyPercent: att.result?.accuracyPercent ?? 0,
+      correct: att.result?.correct ?? 0,
+      incorrect: att.result?.incorrect ?? 0,
+      durationUsedSeconds: att.durationUsedSeconds || 0,
+      submittedAt: att.submittedAt || att.updatedAt
+    };
+  });
+
+  const subjectWise = Array.from(sectionTotals.entries()).map(([section, s]) => ({
+    section,
+    totalQuestions: s.totalQuestions,
+    attempted: s.attempted,
+    correct: s.correct,
+    incorrect: s.incorrect,
+    score: Math.round(s.score * 100) / 100,
+    maxScore: Math.round(s.maxScore * 100) / 100,
+    accuracyPercent: s.attempted > 0 ? Math.round((s.correct / s.attempted) * 1000) / 10 : 0
+  }));
+
+  res.json({
+    success: true,
+    data: {
+      user: {
+        id: user._id.toString(),
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        studentCode: user.studentCode,
+        targetExam: user.targetExam || '',
+        isActive: user.isActive,
+        createdAt: user.createdAt,
+        lastLoginAt: user.lastLoginAt
+      },
+      performance: {
+        totalAttempts,
+        evaluatedAttempts: evaluatedCount,
+        averageScore: evaluatedCount > 0 ? Math.round((sumScore / evaluatedCount) * 100) / 100 : null,
+        highestScore,
+        averageAccuracy: evaluatedCount > 0 ? Math.round((sumAccuracy / evaluatedCount) * 10) / 10 : null,
+        totalCorrect,
+        totalIncorrect,
+        totalStudyTimeSeconds,
+        bestAttempt,
+        recentAttempts,
+        subjectWise
+      }
+    }
+  });
+}
+
+export async function updateStudentProfile(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const parsed = updateProfileSchema.parse(req.body);
+  const user = await User.findById(req.user!.id);
+  if (!user) {
+    throw new AppError('User not found.', 404, 'NOT_FOUND');
+  }
+
+  user.name = parsed.name;
+  user.targetExam = parsed.targetExam || '';
+  await user.save();
+
+  res.json({
+    success: true,
+    data: {
+      id: user._id.toString(),
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      studentCode: user.studentCode,
+      targetExam: user.targetExam || '',
+      isActive: user.isActive,
+      createdAt: user.createdAt,
+      lastLoginAt: user.lastLoginAt
+    }
+  });
 }

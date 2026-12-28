@@ -8,7 +8,11 @@ import { AdminAuditLog } from '../models/AdminAuditLog.js';
 import { AppError } from '../utils/errors.js';
 import { generateCode } from '../utils/auth.js';
 import { saveQuestionImage } from '../services/pdfService.js';
-import { extractQuestionsFromPdfBuffer, parseAnswerKeyDetailed } from '../services/pdfExtractionService.js';
+import {
+  extractQuestionsFromPdfBuffer,
+  parseAnswerKeyDetailed,
+  runHindiOcrOnImageBuffer
+} from '../services/pdfExtractionService.js';
 import { computeTestAnalytics, recalculateTestAttempts } from '../services/evaluationService.js';
 
 export async function recalculateTestFromQuestions(testId: string) {
@@ -38,7 +42,12 @@ export async function recalculateTestFromQuestions(testId: string) {
     if (!q.isExcluded && !q.isBonus && !q.correctAnswer && (!q.acceptedAnswers || q.acceptedAnswers.length === 0)) {
       missingAnswersCount++;
     }
-    if (q.extraction.flags.includes('OCR_VERIFICATION_REQUIRED')) ocrRequiredCount++;
+    if (
+      q.extraction.status === 'ocr_required' ||
+      q.extraction.flags.includes('OCR_VERIFICATION_REQUIRED')
+    ) {
+      ocrRequiredCount++;
+    }
     if (q.extraction.flags.includes('IMAGE_DETECTED_ON_PAGE') && !q.questionImage?.storedName) {
       missingDiagramsCount++;
     }
@@ -189,7 +198,7 @@ export async function updateQuestion(req: AuthenticatedRequest, res: Response): 
   if (body.language !== undefined) q.language = body.language;
   if (body.displayOrder !== undefined) q.displayOrder = Number(body.displayOrder);
 
-  if (body.status && ['verified', 'needs_review', 'flagged'].includes(body.status)) {
+  if (body.status && ['verified', 'needs_review', 'flagged', 'ocr_required'].includes(body.status)) {
     q.extraction.status = body.status;
     if (body.status === 'verified') {
       q.extraction.flags = [];
@@ -254,6 +263,28 @@ export async function uploadQuestionImage(req: AuthenticatedRequest, res: Respon
 
   const updatedTest = await recalculateTestFromQuestions(String(req.params.id));
   res.json({ success: true, data: { question: q, test: updatedTest } });
+}
+
+export async function ocrQuestionImage(req: AuthenticatedRequest, res: Response): Promise<void> {
+  if (!req.file) {
+    throw new AppError('Image file is required for OCR.', 400, 'FILE_REQUIRED');
+  }
+  const q = await Question.findOne({ _id: req.params.questionId, testId: req.params.id });
+  if (!q) {
+    throw new AppError('Question not found', 404, 'NOT_FOUND');
+  }
+
+  const lang = typeof req.body?.lang === 'string' && req.body.lang.trim() ? req.body.lang.trim() : 'hin+eng';
+  try {
+    const ocr = await runHindiOcrOnImageBuffer(req.file.buffer, lang);
+    res.json({ success: true, data: ocr });
+  } catch (err) {
+    throw new AppError(
+      err instanceof Error ? `Hindi OCR failed: ${err.message}` : 'Hindi OCR failed.',
+      500,
+      'OCR_FAILED'
+    );
+  }
 }
 
 export async function deleteQuestion(req: AuthenticatedRequest, res: Response): Promise<void> {
