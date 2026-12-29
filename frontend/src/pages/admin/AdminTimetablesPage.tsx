@@ -460,7 +460,7 @@ export function AdminTimetablesPage() {
                     <label className="block text-xs font-medium text-neutral-500 mb-2">
                       Select Day ({selected.totalDays} Days)
                     </label>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 xl:grid-cols-11 gap-2">
                       {Array.from({ length: selected.totalDays }, (_, i) => i + 1).map((dayNum) => {
                         const dayObj = selected.dailySchedules.find((d) => d.dayNumber === dayNum);
                         const count = dayObj?.tasks?.length || 0;
@@ -470,16 +470,16 @@ export function AdminTimetablesPage() {
                             key={dayNum}
                             type="button"
                             onClick={() => setActiveDay(dayNum)}
-                            className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                            className={`flex h-10 w-full items-center justify-center gap-1 rounded-md border px-2 text-xs font-medium tabular-nums whitespace-nowrap transition-colors ${
                               active
-                                ? 'bg-brand-600 text-white'
-                                : 'border border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'
+                                ? 'border-brand-600 bg-brand-600 text-white'
+                                : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700/70'
                             }`}
                           >
-                            Day {dayNum}
+                            <span>Day {dayNum}</span>
                             {count > 0 && (
                               <span
-                                className={`ml-1.5 rounded px-1 text-[10px] ${
+                                className={`rounded px-1 text-[10px] leading-tight ${
                                   active
                                     ? 'bg-white/20 text-white'
                                     : 'bg-neutral-200 text-neutral-700 dark:bg-neutral-700 dark:text-neutral-200'

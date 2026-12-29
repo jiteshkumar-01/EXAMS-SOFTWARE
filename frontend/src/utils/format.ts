@@ -49,3 +49,11 @@ export function formatDuration(totalSeconds: number): string {
   if (mins > 0) return `${mins}m ${secs}s`;
   return `${secs}s`;
 }
+
+export function normalizeDevanagariText(text?: string | null): string {
+  if (!text) return '';
+  return text
+    .normalize('NFC')
+    .replace(/([\u0900-\u097F])[ \t]+([\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963]+)/g, '$1$2')
+    .replace(/(^|\s)\u093F\s*([\u0915-\u0939\u0958-\u095F])/g, '$1$2\u093F');
+}

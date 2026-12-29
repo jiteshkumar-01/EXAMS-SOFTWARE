@@ -20,6 +20,7 @@ import { TableSkeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../contexts/ToastContext';
 import { api, ApiError } from '../../services/api';
 import { AnswerOption, MockTest, Question } from '../../types';
+import { normalizeDevanagariText } from '../../utils/format';
 
 export function AdminTestExtractionPage() {
   const { id } = useParams<{ id: string }>();
@@ -632,8 +633,11 @@ export function AdminTestExtractionPage() {
                     </div>
                   </div>
 
-                  <p className="mt-2.5 text-sm text-neutral-900 dark:text-neutral-100 whitespace-pre-line">
-                    {q.questionText}
+                  <p
+                    lang={q.language === 'hi' ? 'hi' : undefined}
+                    className="mt-2.5 font-sans text-sm text-neutral-900 dark:text-neutral-100 whitespace-pre-line"
+                  >
+                    {normalizeDevanagariText(q.questionText)}
                   </p>
 
                   {q.questionImage?.storedName && (
@@ -648,14 +652,15 @@ export function AdminTestExtractionPage() {
                     {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => (
                       <div
                         key={opt}
-                        className={`rounded border px-3 py-1.5 ${
+                        lang={q.language === 'hi' ? 'hi' : undefined}
+                        className={`font-sans rounded border px-3 py-1.5 ${
                           q.correctAnswer === opt
                             ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/30'
                             : 'border-neutral-200 bg-neutral-50/50 dark:border-neutral-800 dark:bg-neutral-950/50'
                         }`}
                       >
                         <span className="font-semibold mr-1.5">({opt})</span>
-                        {q.options[opt] || <span className="text-red-500 italic">Missing option</span>}
+                        {normalizeDevanagariText(q.options[opt]) || <span className="text-red-500 italic">Missing option</span>}
                       </div>
                     ))}
                   </div>

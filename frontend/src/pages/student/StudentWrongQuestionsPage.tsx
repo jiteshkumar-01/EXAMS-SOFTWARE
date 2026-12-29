@@ -1,0 +1,423 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Calendar,
+  CheckCircle2,
+  ChevronRight,
+  Search,
+  XCircle
+} from 'lucide-react';
+import { StudentLayout } from '../../components/layout/StudentLayout';
+import { Badge } from '../../components/ui/Badge';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { CardSkeleton } from '../../components/ui/Skeleton';
+import { useToast } from '../../contexts/ToastContext';
+import { api, ApiError } from '../../services/api';
+import { AnswerOption } from '../../types';
+import { formatDate, formatDateTime, normalizeDevanagariText } from '../../utils/format';
+
+interface WrongQuestionSummary {
+  attemptId: string;
+  attemptCode: string;
+  testId: string;
+  testTitle: string;
+  subject: string;
+  testCode: string;
+  submittedAt: string;
+  wrongCount: number;
+  totalQuestions: number;
+  score: number | null;
+  maxScore: number | null;
+}
+
+interface WrongQuestionItem {
+  _id: string;
+  questionNumber: number;
+  section: string;
+  questionText: string;
+  hasImage: boolean;
+  options: Record<AnswerOption, string>;
+  marks: number;
+  negativeMarks: number;
+  language: 'en' | 'hi' | 'bilingual';
+  selectedOption: AnswerOption;
+  correctAnswer: AnswerOption | null;
+  acceptedAnswers: AnswerOption[];
+}
+
+interface AttemptWrongQuestionsResponse {
+  resultsReleased: boolean;
+  revealSolutions: boolean;
+  attempt: {
+    _id: string;
+    attemptCode: string;
+    submittedAt: string;
+    score?: number | null;
+    maxScore?: number | null;
+  };
+  test: {
+    _id: string;
+    title: string;
+    subject: string;
+    testCode: string;
+  };
+  wrongQuestions: WrongQuestionItem[];
+}
+
+function formatDayLabel(iso?: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString(undefined, {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
+}
+
+export function StudentWrongQuestionsPage() {
+  const { attemptId } = useParams<{ attemptId: string }>();
+  const navigate = useNavigate();
+  const { toast } = useToast();
+
+  const [summaries, setSummaries] = useState<WrongQuestionSummary[]>([]);
+  const [detail, setDetail] = useState<AttemptWrongQuestionsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+
+  const loadList = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await api.get<WrongQuestionSummary[]>('/api/student/wrong-questions');
+      setSummaries(data);
+    } catch (err) {
+      toast('error', 'Failed to load wrong questions', err instanceof ApiError ? err.message : 'Error');
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  const loadDetail = useCallback(
+    async (id: string) => {
+      setLoading(true);
+      try {
+        const data = await api.get<AttemptWrongQuestionsResponse>(`/api/student/wrong-questions/${id}`);
+        setDetail(data);
+      } catch (err) {
+        toast('error', 'Failed to load wrong questions', err instanceof ApiError ? err.message : 'Error');
+        setDetail(null);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [toast]
+  );
+
+  useEffect(() => {
+    if (attemptId) {
+      loadDetail(attemptId);
+    } else {
+      setDetail(null);
+      loadList();
+    }
+  }, [attemptId, loadDetail, loadList]);
+
+  const filteredSummaries = useMemo(() => {
+    if (!search.trim()) return summaries;
+    const q = search.trim().toLowerCase();
+    return summaries.filter(
+      (s) =>
+        s.testTitle.toLowerCase().includes(q) ||
+        s.subject.toLowerCase().includes(q) ||
+        s.attemptCode.toLowerCase().includes(q) ||
+        formatDayLabel(s.submittedAt).toLowerCase().includes(q)
+    );
+  }, [summaries, search]);
+
+  if (attemptId) {
+    if (loading) {
+      return (
+        <StudentLayout title="Wrong Questions – Day Wise">
+          <CardSkeleton count={4} />
+        </StudentLayout>
+      );
+    }
+
+    if (!detail) {
+      return (
+        <StudentLayout title="Wrong Questions – Day Wise">
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={() => navigate('/student/wrong-questions')}
+              className="inline-flex items-center gap-1.5 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Mock Tests
+            </button>
+            <EmptyState
+              icon={<XCircle className="h-7 w-7" />}
+              title="Attempt not found"
+              description="Unable to load wrong questions for this mock test attempt."
+            />
+          </div>
+        </StudentLayout>
+      );
+    }
+
+    const wrongQuestions = detail.wrongQuestions || [];
+
+    return (
+      <StudentLayout title={`Wrong Questions — ${detail.test.title}`}>
+        <div className="space-y-5">
+          {/* Top Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('/student/wrong-questions')}
+                className="inline-flex items-center gap-1.5 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back to Mock Tests
+              </button>
+              <div>
+                <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+                  {detail.test.title}
+                </h2>
+                <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+                  <span className="inline-flex items-center gap-1">
+                    <Calendar className="h-3.5 w-3.5" />
+                    {formatDayLabel(detail.attempt.submittedAt)}
+                  </span>
+                  <span>·</span>
+                  <span>{detail.test.subject}</span>
+                  <span>·</span>
+                  <span className="font-mono">{detail.attempt.attemptCode}</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              <Badge variant={wrongQuestions.length > 0 ? 'red' : 'green'}>
+                Total Wrong Questions: {wrongQuestions.length}
+              </Badge>
+            </div>
+          </div>
+
+          {/* Wrong Questions List */}
+          {!detail.resultsReleased || !detail.revealSolutions ? (
+            <EmptyState
+              icon={<XCircle className="h-7 w-7" />}
+              title="Solutions not released yet"
+              description="Wrong questions will appear once results and answer keys are released for this test."
+            />
+          ) : wrongQuestions.length === 0 ? (
+            <EmptyState
+              icon={<CheckCircle2 className="h-7 w-7 text-emerald-500" />}
+              title="No Wrong Answers!"
+              description="You did not have any incorrectly answered questions in this mock test attempt."
+            />
+          ) : (
+            <div className="space-y-4">
+              {wrongQuestions.map((q) => {
+                const accepted = new Set<string>(q.acceptedAnswers || []);
+                if (q.correctAnswer) accepted.add(q.correctAnswer);
+
+                return (
+                  <div
+                    key={q._id}
+                    className="rounded-lg border border-neutral-200 bg-white p-4 sm:p-5 space-y-4 dark:border-neutral-800 dark:bg-neutral-900"
+                  >
+                    {/* Question Header */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 pb-3 dark:border-neutral-800">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center rounded-md bg-brand-600 px-2.5 py-1 font-mono text-xs font-bold text-white">
+                          Q.{q.questionNumber}
+                        </span>
+                        <Badge variant="neutral">{q.section}</Badge>
+                      </div>
+                      <span className="font-mono text-xs font-medium text-red-600 dark:text-red-400">
+                        -{q.negativeMarks} Marks
+                      </span>
+                    </div>
+
+                    {/* Complete Original Question */}
+                    <div className="rounded-lg border border-neutral-200 bg-neutral-50/70 p-4 dark:border-neutral-800 dark:bg-neutral-950/60">
+                      <p
+                        lang={q.language === 'hi' ? 'hi' : undefined}
+                        className="font-sans text-sm leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words"
+                      >
+                        {normalizeDevanagariText(q.questionText)}
+                      </p>
+                      {q.hasImage && (
+                        <div className="mt-3">
+                          <img
+                            src={`/api/student/attempts/${detail.attempt._id}/question-image/${q._id}`}
+                            alt={`Question ${q.questionNumber} diagram`}
+                            className="max-h-72 rounded-md border border-neutral-200 bg-white dark:border-neutral-700"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {/* All Four Options */}
+                    <div className="space-y-2">
+                      {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => {
+                        const isCorrectOpt = accepted.has(opt);
+                        const isWrongSelected = q.selectedOption === opt && !isCorrectOpt;
+
+                        let cardClass =
+                          'border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900';
+                        if (isCorrectOpt) {
+                          cardClass =
+                            'border-emerald-500 bg-emerald-50/80 dark:border-emerald-600 dark:bg-emerald-950/40';
+                        } else if (isWrongSelected) {
+                          cardClass =
+                            'border-red-500 bg-red-50/80 dark:border-red-600 dark:bg-red-950/40';
+                        }
+
+                        return (
+                          <div
+                            key={opt}
+                            className={`flex flex-wrap items-start justify-between gap-3 rounded-lg border p-3 text-sm ${cardClass}`}
+                          >
+                            <div className="flex min-w-0 flex-1 items-start gap-3">
+                              <span
+                                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-xs font-bold ${
+                                  isCorrectOpt
+                                    ? 'bg-emerald-600 text-white'
+                                    : isWrongSelected
+                                    ? 'bg-red-600 text-white'
+                                    : 'bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'
+                                }`}
+                              >
+                                {opt}
+                              </span>
+                              <span
+                                lang={q.language === 'hi' ? 'hi' : undefined}
+                                className="font-sans min-w-0 flex-1 pt-0.5 text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words"
+                              >
+                                {normalizeDevanagariText(q.options[opt]) || '—'}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {isWrongSelected && <Badge variant="red">Your Answer</Badge>}
+                              {isCorrectOpt && <Badge variant="green">Correct Answer</Badge>}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Selected vs Correct Answer Summary */}
+                    <div className="flex flex-wrap items-center gap-4 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-xs dark:border-neutral-800 dark:bg-neutral-950">
+                      <div>
+                        <span className="text-neutral-500">Your Answer: </span>
+                        <span className="font-mono font-semibold text-red-600 dark:text-red-400">
+                          {q.selectedOption}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-neutral-500">Correct Answer: </span>
+                        <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                          {Array.from(accepted).join(', ')}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </StudentLayout>
+    );
+  }
+
+  // List View: Wrong Questions – Day Wise
+  return (
+    <StudentLayout title="Wrong Questions – Day Wise">
+      <div className="space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
+          <div>
+            <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+              Wrong Questions – Day Wise
+            </h2>
+            <p className="mt-0.5 text-xs text-neutral-500">
+              Click any completed mock test below to review all incorrectly answered questions together.
+            </p>
+          </div>
+          <div className="relative w-full sm:w-72">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-neutral-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search mock test or date..."
+              className="w-full rounded-md border border-neutral-300 bg-white pl-9 pr-3 py-2 text-xs focus:border-brand-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950"
+            />
+          </div>
+        </div>
+
+        {loading ? (
+          <CardSkeleton count={4} />
+        ) : filteredSummaries.length === 0 ? (
+          <EmptyState
+            icon={<XCircle className="h-7 w-7" />}
+            title="No completed mock tests found"
+            description="Complete a mock test with released solutions to review your day-wise wrong questions here."
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {filteredSummaries.map((item) => (
+              <button
+                key={item.attemptId}
+                type="button"
+                onClick={() => navigate(`/student/wrong-questions/${item.attemptId}`)}
+                className="flex items-center justify-between gap-4 rounded-lg border border-neutral-200 bg-white p-4 text-left transition-all hover:border-brand-500 hover:shadow-xs dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-brand-500"
+              >
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+                      {item.testTitle}
+                    </span>
+                    <span className="text-xs text-neutral-400">–</span>
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 dark:text-brand-400">
+                      <Calendar className="h-3.5 w-3.5" />
+                      {formatDate(item.submittedAt)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-500">
+                    <span>{item.subject}</span>
+                    <span>·</span>
+                    <span className="font-mono">{item.attemptCode}</span>
+                    <span>·</span>
+                    <span>{formatDateTime(item.submittedAt)}</span>
+                    {item.score !== null && item.maxScore !== null && (
+                      <>
+                        <span>·</span>
+                        <span className="font-mono">
+                          Score: {item.score}/{item.maxScore}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2.5">
+                  <Badge variant={item.wrongCount > 0 ? 'red' : 'green'}>
+                    {item.wrongCount} Wrong
+                  </Badge>
+                  <ChevronRight className="h-4 w-4 text-neutral-400" />
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </StudentLayout>
+  );
+}

@@ -4,6 +4,7 @@ import { asyncHandler } from '../utils/errors.js';
 import {
   attemptHeartbeat,
   getAttemptResult,
+  getAttemptWrongQuestions,
   getStudentAttempt,
   getStudentDashboard,
   getStudentProfile,
@@ -11,6 +12,7 @@ import {
   getTestLeaderboard,
   listStudentAttempts,
   listStudentTests,
+  listWrongQuestionsDayWise,
   reportViolation,
   saveQuestionResponse,
   startTestAttempt,
@@ -49,6 +51,8 @@ router.post('/attempts/:id/submit', asyncHandler(submitAttempt));
 router.get('/attempts/:id/result', asyncHandler(getAttemptResult));
 router.get('/attempts/:id/pdf', asyncHandler(streamAttemptPdf));
 router.get('/attempts/:id/question-image/:questionId', asyncHandler(streamStudentQuestionImage));
+router.get('/wrong-questions', asyncHandler(listWrongQuestionsDayWise));
+router.get('/wrong-questions/:attemptId', asyncHandler(getAttemptWrongQuestions));
 
 // Study Planner (Published Timetables & Student Progress)
 router.get('/timetables', asyncHandler(listPublishedTimetables));

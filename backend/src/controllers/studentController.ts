@@ -1010,3 +1010,228 @@ export async function updateStudentProfile(req: AuthenticatedRequest, res: Respo
     }
   });
 }
+
+function extractIncorrectQuestionsForAttempt(
+  attemptResponses: Array<{ questionId: { toString(): string }; selectedOption?: string | null }>,
+  questions: Array<{
+    _id: { toString(): string };
+    questionNumber: number;
+    section: string;
+    questionText: string;
+    questionImage?: { storedName?: string };
+    options: { A: string; B: string; C: string; D: string };
+    marks: number;
+    negativeMarks: number;
+    isBonus?: boolean;
+    isExcluded?: boolean;
+    language?: 'en' | 'hi' | 'bilingual';
+    correctAnswer?: string | null;
+    acceptedAnswers?: string[];
+  }>
+) {
+  const responseMap = new Map<string, string | null>();
+  for (const r of attemptResponses || []) {
+    const qId = r.questionId.toString();
+    if (!responseMap.has(qId)) {
+      responseMap.set(qId, r.selectedOption || null);
+    }
+  }
+
+  const seenQuestionIds = new Set<string>();
+  const wrongQuestions: Array<{
+    _id: string;
+    questionNumber: number;
+    section: string;
+    questionText: string;
+    hasImage: boolean;
+    options: { A: string; B: string; C: string; D: string };
+    marks: number;
+    negativeMarks: number;
+    language: 'en' | 'hi' | 'bilingual';
+    selectedOption: string;
+    correctAnswer: string | null;
+    acceptedAnswers: string[];
+  }> = [];
+
+  for (const q of questions) {
+    if (q.isExcluded || q.isBonus) continue;
+    const qId = q._id.toString();
+    if (seenQuestionIds.has(qId)) continue;
+    seenQuestionIds.add(qId);
+
+    const selectedOption = responseMap.get(qId) || null;
+    if (!selectedOption || !['A', 'B', 'C', 'D'].includes(selectedOption)) continue;
+
+    const accepted = new Set<string>(q.acceptedAnswers || []);
+    if (q.correctAnswer) accepted.add(q.correctAnswer);
+    if (accepted.size === 0 || accepted.has(selectedOption)) continue;
+
+    wrongQuestions.push({
+      _id: qId,
+      questionNumber: q.questionNumber,
+      section: q.section,
+      questionText: q.questionText,
+      hasImage: Boolean(q.questionImage?.storedName),
+      options: q.options,
+      marks: q.marks,
+      negativeMarks: q.negativeMarks,
+      language: q.language || 'en',
+      selectedOption,
+      correctAnswer: q.correctAnswer || null,
+      acceptedAnswers: Array.from(accepted)
+    });
+  }
+
+  return wrongQuestions;
+}
+
+export async function listWrongQuestionsDayWise(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const attempts = await TestAttempt.find({
+    studentId: req.user!.id,
+    status: 'completed'
+  })
+    .sort({ submittedAt: -1, createdAt: -1 })
+    .lean();
+
+  if (attempts.length === 0) {
+    res.json({ success: true, data: [] });
+    return;
+  }
+
+  const testIds = Array.from(new Set(attempts.map((a) => a.testId.toString())));
+  const tests = await Test.find({ _id: { $in: testIds } }).lean();
+  const testMap = new Map(tests.map((t) => [t._id.toString(), t]));
+
+  const now = new Date();
+  const releasedTestIds = tests
+    .filter((t) => isResultReleased(t, now) && Boolean(t.examConfig?.revealAnswersAfterSubmit))
+    .map((t) => t._id);
+
+  const allQuestions =
+    releasedTestIds.length > 0
+      ? await Question.find({ testId: { $in: releasedTestIds }, isExcluded: false })
+          .sort({ displayOrder: 1, questionNumber: 1 })
+          .lean()
+      : [];
+
+  const questionsByTest = new Map<string, typeof allQuestions>();
+  for (const q of allQuestions) {
+    const tid = q.testId.toString();
+    const arr = questionsByTest.get(tid) || [];
+    arr.push(q);
+    questionsByTest.set(tid, arr);
+  }
+
+  const summaries = [];
+  for (const attempt of attempts) {
+    const test = testMap.get(attempt.testId.toString());
+    if (!test) continue;
+
+    const released = isResultReleased(test, now);
+    const revealSolutions = Boolean(test.examConfig?.revealAnswersAfterSubmit);
+    if (!released || !revealSolutions) continue;
+
+    const testQuestions = questionsByTest.get(test._id.toString()) || [];
+    const wrongQuestions = extractIncorrectQuestionsForAttempt(
+      attempt.responses || [],
+      testQuestions
+    );
+
+    const attemptDate = attempt.submittedAt || attempt.createdAt;
+    summaries.push({
+      attemptId: attempt._id.toString(),
+      attemptCode: attempt.attemptCode,
+      testId: test._id.toString(),
+      testTitle: test.title,
+      subject: test.subject,
+      testCode: test.testCode,
+      submittedAt: attemptDate,
+      wrongCount: wrongQuestions.length,
+      totalQuestions: testQuestions.length,
+      score: attempt.result?.totalScore ?? null,
+      maxScore: attempt.result?.maxScore ?? null
+    });
+  }
+
+  res.json({ success: true, data: summaries });
+}
+
+export async function getAttemptWrongQuestions(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const attempt = await TestAttempt.findOne({
+    _id: req.params.attemptId,
+    studentId: req.user!.id
+  });
+
+  if (!attempt) {
+    throw new AppError('Attempt not found.', 404, 'NOT_FOUND');
+  }
+
+  if (attempt.status !== 'completed') {
+    throw new AppError('Wrong questions are only available after submission.', 400, 'NOT_SUBMITTED');
+  }
+
+  const test = await Test.findById(attempt.testId).lean();
+  if (!test) {
+    throw new AppError('Test not found.', 404, 'NOT_FOUND');
+  }
+
+  const released = isResultReleased(test, new Date());
+  const revealSolutions = Boolean(test.examConfig?.revealAnswersAfterSubmit);
+
+  if (!released || !revealSolutions) {
+    res.json({
+      success: true,
+      data: {
+        resultsReleased: released,
+        revealSolutions,
+        attempt: {
+          _id: attempt._id,
+          attemptCode: attempt.attemptCode,
+          submittedAt: attempt.submittedAt || attempt.createdAt
+        },
+        test: {
+          _id: test._id,
+          title: test.title,
+          subject: test.subject,
+          testCode: test.testCode
+        },
+        wrongQuestions: []
+      }
+    });
+    return;
+  }
+
+  const questions = await Question.find({ testId: test._id, isExcluded: false })
+    .sort({ displayOrder: 1, questionNumber: 1 })
+    .lean();
+
+  const wrongQuestions = extractIncorrectQuestionsForAttempt(attempt.responses || [], questions);
+
+  res.json({
+    success: true,
+    data: {
+      resultsReleased: true,
+      revealSolutions: true,
+      attempt: {
+        _id: attempt._id,
+        attemptCode: attempt.attemptCode,
+        submittedAt: attempt.submittedAt || attempt.createdAt,
+        score: attempt.result?.totalScore ?? null,
+        maxScore: attempt.result?.maxScore ?? null
+      },
+      test: {
+        _id: test._id,
+        title: test.title,
+        subject: test.subject,
+        testCode: test.testCode
+      },
+      wrongQuestions
+    }
+  });
+}

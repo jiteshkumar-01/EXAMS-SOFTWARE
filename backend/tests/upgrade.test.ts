@@ -274,4 +274,149 @@ describe('MockTest Pro Upgrade: Scorecard Review, Hindi Extraction, Profile & St
     expect(reviewedQ.correctAnswer).toBe('A');
     expect(reviewedQ.explanation).toContain('धातु');
   });
+
+  it('6. Wrong Questions – Day Wise returns only incorrect attempted questions per attempt, supports Hindi, and enforces ownership', async () => {
+    const qPdf = await createSamplePdfBuffer('SSC-GD Mock Test 29');
+    const uploadRes = await request(app)
+      .post('/api/admin/tests/upload')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .field('title', 'SSC-GD Mock Test 29')
+      .field('subject', 'General Hindi & GK')
+      .field('durationMinutes', '30')
+      .field('maxAttempts', '2')
+      .attach('pdf', qPdf, 'ssc-gd-29.pdf');
+
+    expect(uploadRes.status).toBe(201);
+    const testId = uploadRes.body.data._id;
+
+    // Add 3 questions: Q1 (will be answered wrong), Q2 (will be answered right), Q3 (will be skipped)
+    const q1Res = await request(app)
+      .post(`/api/admin/tests/${testId}/questions`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        questionNumber: 1,
+        section: 'Hindi',
+        questionText: 'निम्नलिखित में से शुद्ध वर्तनी वाला शब्द कौन-सा है?',
+        options: { A: 'कवयित्री', B: 'कवियित्री', C: 'कविइत्री', D: 'कवयीत्री' },
+        correctAnswer: 'A',
+        language: 'hi'
+      });
+    const q2Res = await request(app)
+      .post(`/api/admin/tests/${testId}/questions`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        questionNumber: 2,
+        section: 'GK',
+        questionText: 'Capital of India?',
+        options: { A: 'Mumbai', B: 'New Delhi', C: 'Kolkata', D: 'Chennai' },
+        correctAnswer: 'B',
+        language: 'en'
+      });
+    await request(app)
+      .post(`/api/admin/tests/${testId}/questions`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        questionNumber: 3,
+        section: 'GK',
+        questionText: 'Skipped question sample?',
+        options: { A: 'One', B: 'Two', C: 'Three', D: 'Four' },
+        correctAnswer: 'C',
+        language: 'en'
+      });
+
+    const q1Id = q1Res.body.data.question._id;
+    const q2Id = q2Res.body.data.question._id;
+
+    await request(app)
+      .put(`/api/admin/tests/${testId}/config`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        resultReleaseMode: 'immediate',
+        revealAnswersAfterSubmit: true,
+        maxAttempts: 2
+      });
+
+    await request(app)
+      .post(`/api/admin/tests/${testId}/publish`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'published', confirmVerified: true });
+
+    // Attempt 1: Q1 wrong ('B'), Q2 correct ('B'), Q3 skipped
+    const start1 = await request(app)
+      .post(`/api/student/tests/${testId}/start`)
+      .set('Authorization', `Bearer ${student1Token}`)
+      .send({});
+    const attempt1Id = start1.body.data.attempt._id;
+
+    await request(app)
+      .post(`/api/student/attempts/${attempt1Id}/response`)
+      .set('Authorization', `Bearer ${student1Token}`)
+      .send({ questionId: q1Id, selectedOption: 'B' });
+    await request(app)
+      .post(`/api/student/attempts/${attempt1Id}/response`)
+      .set('Authorization', `Bearer ${student1Token}`)
+      .send({ questionId: q2Id, selectedOption: 'B' });
+    await request(app)
+      .post(`/api/student/attempts/${attempt1Id}/submit`)
+      .set('Authorization', `Bearer ${student1Token}`);
+
+    // Attempt 2: Q1 correct ('A'), Q2 correct ('B') -> 0 wrong questions (empty state)
+    const start2 = await request(app)
+      .post(`/api/student/tests/${testId}/start`)
+      .set('Authorization', `Bearer ${student1Token}`)
+      .send({});
+    const attempt2Id = start2.body.data.attempt._id;
+
+    await request(app)
+      .post(`/api/student/attempts/${attempt2Id}/response`)
+      .set('Authorization', `Bearer ${student1Token}`)
+      .send({ questionId: q1Id, selectedOption: 'A' });
+    await request(app)
+      .post(`/api/student/attempts/${attempt2Id}/response`)
+      .set('Authorization', `Bearer ${student1Token}`)
+      .send({ questionId: q2Id, selectedOption: 'B' });
+    await request(app)
+      .post(`/api/student/attempts/${attempt2Id}/submit`)
+      .set('Authorization', `Bearer ${student1Token}`);
+
+    // List day-wise wrong questions for student1
+    const listRes = await request(app)
+      .get('/api/student/wrong-questions')
+      .set('Authorization', `Bearer ${student1Token}`);
+    expect(listRes.status).toBe(200);
+    const items = listRes.body.data as Array<{ attemptId: string; testTitle: string; wrongCount: number }>;
+    const a1Summary = items.find((i) => i.attemptId === attempt1Id);
+    const a2Summary = items.find((i) => i.attemptId === attempt2Id);
+    expect(a1Summary).toBeDefined();
+    expect(a1Summary?.testTitle).toBe('SSC-GD Mock Test 29');
+    expect(a1Summary?.wrongCount).toBe(1);
+    expect(a2Summary).toBeDefined();
+    expect(a2Summary?.wrongCount).toBe(0);
+
+    // Detail for attempt 1: only Q1 (Hindi) should appear
+    const detail1Res = await request(app)
+      .get(`/api/student/wrong-questions/${attempt1Id}`)
+      .set('Authorization', `Bearer ${student1Token}`);
+    expect(detail1Res.status).toBe(200);
+    expect(detail1Res.body.data.wrongQuestions).toHaveLength(1);
+    const wq = detail1Res.body.data.wrongQuestions[0];
+    expect(wq.questionNumber).toBe(1);
+    expect(wq.questionText).toBe('निम्नलिखित में से शुद्ध वर्तनी वाला शब्द कौन-सा है?');
+    expect(wq.options.A).toBe('कवयित्री');
+    expect(wq.selectedOption).toBe('B');
+    expect(wq.correctAnswer).toBe('A');
+
+    // Detail for attempt 2: empty array
+    const detail2Res = await request(app)
+      .get(`/api/student/wrong-questions/${attempt2Id}`)
+      .set('Authorization', `Bearer ${student1Token}`);
+    expect(detail2Res.status).toBe(200);
+    expect(detail2Res.body.data.wrongQuestions).toHaveLength(0);
+
+    // Admin cannot access student endpoint
+    const adminRes = await request(app)
+      .get('/api/student/wrong-questions')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminRes.status).toBe(403);
+  });
 });

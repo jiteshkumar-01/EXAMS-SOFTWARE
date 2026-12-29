@@ -23,7 +23,7 @@ import { Badge } from '../../components/ui/Badge';
 import { useToast } from '../../contexts/ToastContext';
 import { api, ApiError } from '../../services/api';
 import { AnswerOption, AttemptResponse, MockTest, Question, TestAttempt } from '../../types';
-import { formatCountdown } from '../../utils/format';
+import { formatCountdown, normalizeDevanagariText } from '../../utils/format';
 
 export function StudentExamPage() {
   const { id: attemptId } = useParams<{ id: string }>();
@@ -693,8 +693,11 @@ export function StudentExamPage() {
               </div>
 
               <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
-                <div className="text-base leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line">
-                  {currentQuestion.questionText}
+                <div
+                  lang={currentQuestion.language === 'hi' ? 'hi' : undefined}
+                  className="font-sans text-base leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line"
+                >
+                  {normalizeDevanagariText(currentQuestion.questionText)}
                 </div>
 
                 {currentQuestion.hasImage && (
@@ -730,7 +733,12 @@ export function StudentExamPage() {
                         >
                           {opt}
                         </span>
-                        <span className="flex-1 leading-relaxed">{currentQuestion.options[opt]}</span>
+                        <span
+                          lang={currentQuestion.language === 'hi' ? 'hi' : undefined}
+                          className="font-sans flex-1 leading-relaxed"
+                        >
+                          {normalizeDevanagariText(currentQuestion.options[opt])}
+                        </span>
                       </button>
                     );
                   })}
@@ -819,10 +827,10 @@ export function StudentExamPage() {
         <aside
           className={`${
             mobilePaletteOpen ? 'flex' : 'hidden lg:flex'
-          } w-full lg:w-80 shrink-0 m-2 sm:m-3 lg:ml-0 rounded-lg border border-neutral-200 bg-white p-4 flex-col justify-between gap-4 dark:border-neutral-800 dark:bg-neutral-900`}
+          } w-full lg:w-80 shrink-0 m-2 sm:m-3 lg:ml-0 lg:sticky lg:top-[108px] lg:max-h-[calc(100vh-132px)] rounded-lg border border-neutral-200 bg-white p-4 flex-col justify-between gap-4 dark:border-neutral-800 dark:bg-neutral-900`}
         >
-          <div className="space-y-4">
-            <div className="border-b border-neutral-200 pb-3 dark:border-neutral-800">
+          <div className="flex flex-col min-h-0 flex-1 space-y-4">
+            <div className="border-b border-neutral-200 pb-3 dark:border-neutral-800 shrink-0">
               <p className="text-xs font-semibold uppercase tracking-wider text-brand-600">
                 {activeSection}
               </p>
@@ -833,42 +841,42 @@ export function StudentExamPage() {
             </div>
 
             {/* 5-State Legend */}
-            <div className="grid grid-cols-2 gap-2 text-[11px] border-b border-neutral-200 pb-3 dark:border-neutral-800">
+            <div className="grid grid-cols-2 gap-2 text-[11px] border-b border-neutral-200 pb-3 dark:border-neutral-800 shrink-0">
               <div className="flex items-center gap-1.5">
-                <span className="h-3 w-3 rounded bg-emerald-600" />
+                <span className="h-3 w-3 rounded bg-emerald-600 shrink-0" />
                 Answered ({sectionStats.answered})
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="h-3 w-3 rounded bg-red-500" />
+                <span className="h-3 w-3 rounded bg-red-500 shrink-0" />
                 Not Answered ({sectionStats.unansweredVisited})
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="h-3 w-3 rounded border border-neutral-300 bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800" />
+                <span className="h-3 w-3 rounded border border-neutral-300 bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 shrink-0" />
                 Not Visited ({sectionStats.notVisited})
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="h-3 w-3 rounded bg-purple-600" />
+                <span className="h-3 w-3 rounded bg-purple-600 shrink-0" />
                 Review ({sectionStats.marked})
               </div>
               <div className="col-span-2 flex items-center gap-1.5">
-                <span className="relative h-3 w-3 rounded bg-emerald-600">
+                <span className="relative h-3 w-3 rounded bg-emerald-600 shrink-0">
                   <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-purple-500" />
                 </span>
                 Answered &amp; Marked for Review
               </div>
             </div>
 
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 mb-2.5">
+            <div className="flex flex-col min-h-0 flex-1">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 mb-2 shrink-0">
                 Section Palette
               </h3>
-              <div className="grid grid-cols-5 gap-2 max-h-80 overflow-y-auto pr-1">
+              <div className="grid grid-cols-5 gap-2 max-h-72 lg:max-h-none flex-1 overflow-y-auto p-1.5 content-start">
                 {sectionQuestions.map((q, idx) => {
                   const r = responses.get(q._id);
                   const isCurrent = idx === localIndex;
                   const answeredAndMarked = Boolean(r?.selectedOption && r?.markedForReview);
                   let cls =
-                    'border-neutral-300 bg-neutral-100 text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300';
+                    'border-neutral-300 bg-neutral-100 text-neutral-700 hover:bg-neutral-200/70 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700/70';
                   if (answeredAndMarked) {
                     cls = 'border-emerald-600 bg-emerald-600 text-white';
                   } else if (r?.markedForReview) {
@@ -883,12 +891,15 @@ export function StudentExamPage() {
                     <button
                       key={q._id}
                       type="button"
+                      title={`Question ${idx + 1} (Global Q.${q.questionNumber})`}
                       onClick={() => {
                         handleJumpInSection(idx);
                         setMobilePaletteOpen(false);
                       }}
-                      className={`relative h-9 rounded border text-xs font-semibold transition-all ${cls} ${
-                        isCurrent ? 'ring-2 ring-brand-500 ring-offset-1 dark:ring-offset-neutral-900' : ''
+                      className={`relative flex h-10 w-full items-center justify-center rounded-md border text-xs font-semibold leading-none tabular-nums transition-all ${cls} ${
+                        isCurrent
+                          ? 'ring-2 ring-brand-500 ring-offset-2 dark:ring-offset-neutral-900 shadow-sm font-bold z-10'
+                          : ''
                       }`}
                     >
                       {idx + 1}
@@ -902,7 +913,7 @@ export function StudentExamPage() {
             </div>
           </div>
 
-          <div className="border-t border-neutral-200 pt-4 dark:border-neutral-800">
+          <div className="border-t border-neutral-200 pt-4 dark:border-neutral-800 shrink-0">
             <button
               type="button"
               onClick={() => setSubmitOpen(true)}

@@ -19,7 +19,7 @@ import { Badge } from '../../components/ui/Badge';
 import { CardSkeleton } from '../../components/ui/Skeleton';
 import { api } from '../../services/api';
 import { AnswerOption, AttemptResult, MockTest } from '../../types';
-import { formatCountdown, formatDateTime } from '../../utils/format';
+import { formatCountdown, formatDateTime, normalizeDevanagariText } from '../../utils/format';
 
 interface ResultResponse {
   resultsReleased: boolean;
@@ -53,7 +53,6 @@ interface ResultResponse {
     selectedOption: AnswerOption | null;
     correctAnswer: AnswerOption | null;
     acceptedAnswers?: AnswerOption[];
-    explanation: string | null;
   }>;
 }
 
@@ -298,7 +297,7 @@ export function StudentResultPage() {
               <div>
                 <h3 className="text-sm font-semibold">Question-Wise Analysis &amp; Solutions</h3>
                 <p className="text-[11px] text-neutral-500">
-                  Click the eye icon on any question to inspect the full question, options, and explanation.
+                  Click the eye icon on any question to inspect the full question and options.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -449,7 +448,7 @@ export function StudentResultPage() {
             onClick={handleCloseReview}
           >
             <div
-              className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-2xl dark:border-neutral-800 dark:bg-neutral-900"
+              className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-2xl dark:border-neutral-800 dark:bg-neutral-900"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Modal Header */}
@@ -482,107 +481,142 @@ export function StudentResultPage() {
                 </button>
               </div>
 
-              {/* Modal Body */}
-              <div className="flex-1 overflow-y-auto p-5 space-y-5">
-                <div className="rounded-lg border border-neutral-200 bg-neutral-50/70 p-4 dark:border-neutral-800 dark:bg-neutral-950/60">
-                  <p className="text-sm leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line">
-                    {q.questionText}
-                  </p>
-                  {q.hasImage && (
-                    <div className="mt-3">
-                      <img
-                        src={`/api/student/attempts/${attempt._id}/question-image/${q._id}`}
-                        alt={`Question ${q.questionNumber} diagram`}
-                        className="max-h-72 rounded-md border border-neutral-200 bg-white dark:border-neutral-700"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {/* Options */}
-                <div className="space-y-2.5">
-                  {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => {
-                    const isCorrectOpt = accepted.has(opt);
-                    const isSelectedOpt = q.selectedOption === opt;
-                    const isWrongSelected = isSelectedOpt && !isCorrectOpt && !q.isBonus;
-
-                    let cardClass =
-                      'border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900';
-                    if (isCorrectOpt) {
-                      cardClass =
-                        'border-emerald-500 bg-emerald-50/80 dark:border-emerald-600 dark:bg-emerald-950/40';
-                    } else if (isWrongSelected) {
-                      cardClass =
-                        'border-red-500 bg-red-50/80 dark:border-red-600 dark:bg-red-950/40';
-                    }
-
-                    return (
-                      <div
-                        key={opt}
-                        className={`flex items-start justify-between gap-3 rounded-lg border p-3.5 text-sm ${cardClass}`}
-                      >
-                        <div className="flex items-start gap-3">
-                          <span
-                            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-xs font-bold ${
-                              isCorrectOpt
-                                ? 'bg-emerald-600 text-white'
-                                : isWrongSelected
-                                ? 'bg-red-600 text-white'
-                                : 'bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'
-                            }`}
-                          >
-                            {opt}
-                          </span>
-                          <span className="pt-0.5 text-neutral-900 dark:text-neutral-100 whitespace-pre-line">
-                            {q.options[opt] || '—'}
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          {isSelectedOpt && (
-                            <Badge variant={isCorrectOpt || q.isBonus ? 'green' : 'red'}>
-                              Your Answer
-                            </Badge>
-                          )}
-                          {isCorrectOpt && (
-                            <Badge variant="green">Correct Answer</Badge>
-                          )}
-                        </div>
+              {/* Modal Body + Side Question Palette */}
+              <div className="flex flex-1 min-h-0 flex-col md:flex-row overflow-hidden">
+                <div className="flex-1 overflow-y-auto p-5 space-y-5">
+                  <div className="rounded-lg border border-neutral-200 bg-neutral-50/70 p-4 dark:border-neutral-800 dark:bg-neutral-950/60">
+                    <p
+                      lang={q.language === 'hi' ? 'hi' : undefined}
+                      className="font-sans text-sm leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line"
+                    >
+                      {normalizeDevanagariText(q.questionText)}
+                    </p>
+                    {q.hasImage && (
+                      <div className="mt-3">
+                        <img
+                          src={`/api/student/attempts/${attempt._id}/question-image/${q._id}`}
+                          alt={`Question ${q.questionNumber} diagram`}
+                          className="max-h-72 rounded-md border border-neutral-200 bg-white dark:border-neutral-700"
+                        />
                       </div>
-                    );
-                  })}
+                    )}
+                  </div>
+
+                  {/* Options */}
+                  <div className="space-y-2.5">
+                    {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => {
+                      const isCorrectOpt = accepted.has(opt);
+                      const isSelectedOpt = q.selectedOption === opt;
+                      const isWrongSelected = isSelectedOpt && !isCorrectOpt && !q.isBonus;
+
+                      let cardClass =
+                        'border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900';
+                      if (isCorrectOpt) {
+                        cardClass =
+                          'border-emerald-500 bg-emerald-50/80 dark:border-emerald-600 dark:bg-emerald-950/40';
+                      } else if (isWrongSelected) {
+                        cardClass =
+                          'border-red-500 bg-red-50/80 dark:border-red-600 dark:bg-red-950/40';
+                      }
+
+                      return (
+                        <div
+                          key={opt}
+                          className={`flex items-start justify-between gap-3 rounded-lg border p-3.5 text-sm ${cardClass}`}
+                        >
+                          <div className="flex items-start gap-3">
+                            <span
+                              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-xs font-bold ${
+                                isCorrectOpt
+                                  ? 'bg-emerald-600 text-white'
+                                  : isWrongSelected
+                                  ? 'bg-red-600 text-white'
+                                  : 'bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'
+                              }`}
+                            >
+                              {opt}
+                            </span>
+                            <span
+                              lang={q.language === 'hi' ? 'hi' : undefined}
+                              className="font-sans pt-0.5 text-neutral-900 dark:text-neutral-100 whitespace-pre-line"
+                            >
+                              {normalizeDevanagariText(q.options[opt]) || '—'}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {isSelectedOpt && (
+                              <Badge variant={isCorrectOpt || q.isBonus ? 'green' : 'red'}>
+                                Your Answer
+                              </Badge>
+                            )}
+                            {isCorrectOpt && (
+                              <Badge variant="green">Correct Answer</Badge>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Answer Summary for Skipped / Incorrect */}
+                  <div className="flex flex-wrap items-center gap-4 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-xs dark:border-neutral-800 dark:bg-neutral-950">
+                    <div>
+                      <span className="text-neutral-500">Your Answer: </span>
+                      <span className="font-mono font-semibold">
+                        {q.selectedOption ? q.selectedOption : 'Skipped (Not Attempted)'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-neutral-500">Correct Answer: </span>
+                      <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                        {q.isBonus ? 'BONUS' : Array.from(accepted).join(', ') || 'Not Available'}
+                      </span>
+                    </div>
+                  </div>
                 </div>
 
-                {/* Answer Summary for Skipped / Incorrect */}
-                <div className="flex flex-wrap items-center gap-4 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-xs dark:border-neutral-800 dark:bg-neutral-950">
-                  <div>
-                    <span className="text-neutral-500">Your Answer: </span>
-                    <span className="font-mono font-semibold">
-                      {q.selectedOption ? q.selectedOption : 'Skipped (Not Attempted)'}
+                {/* Side Question Palette */}
+                <aside className="w-full md:w-72 shrink-0 border-t md:border-t-0 md:border-l border-neutral-200 bg-neutral-50/70 p-4 flex flex-col gap-3 dark:border-neutral-800 dark:bg-neutral-950/60 overflow-hidden">
+                  <div className="flex items-center justify-between border-b border-neutral-200 pb-2 dark:border-neutral-800 shrink-0">
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
+                      Question Palette
+                    </h4>
+                    <span className="font-mono text-[11px] text-neutral-500">
+                      {filteredQuestions.length} Qs
                     </span>
                   </div>
-                  <div>
-                    <span className="text-neutral-500">Correct Answer: </span>
-                    <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-                      {q.isBonus ? 'BONUS' : Array.from(accepted).join(', ') || 'Not Available'}
-                    </span>
-                  </div>
-                </div>
+                  <div className="grid grid-cols-5 gap-2 overflow-y-auto p-1.5 max-h-40 md:max-h-none md:flex-1 content-start">
+                    {filteredQuestions.map((item, idx) => {
+                      const itemStatus = getQuestionStatus(item).kind;
+                      const isCurrent = idx === reviewIndex;
+                      let paletteCls =
+                        'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700/70';
+                      if (itemStatus === 'bonus') {
+                        paletteCls = 'border-blue-600 bg-blue-600 text-white';
+                      } else if (itemStatus === 'correct') {
+                        paletteCls = 'border-emerald-600 bg-emerald-600 text-white';
+                      } else if (itemStatus === 'incorrect') {
+                        paletteCls = 'border-red-600 bg-red-600 text-white';
+                      }
 
-                {/* Explanation */}
-                <div className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950/40">
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 mb-1.5">
-                    Explanation
-                  </h4>
-                  {q.explanation && q.explanation.trim() ? (
-                    <p className="text-sm leading-relaxed text-neutral-800 dark:text-neutral-200 whitespace-pre-line">
-                      {q.explanation}
-                    </p>
-                  ) : (
-                    <p className="text-xs italic text-neutral-500">
-                      No explanation has been provided for this question.
-                    </p>
-                  )}
-                </div>
+                      return (
+                        <button
+                          key={item._id}
+                          type="button"
+                          onClick={() => setReviewIndex(idx)}
+                          title={`Question ${item.questionNumber}`}
+                          className={`flex h-9 w-full items-center justify-center rounded-md border text-xs font-semibold leading-none tabular-nums transition-all ${paletteCls} ${
+                            isCurrent
+                              ? 'ring-2 ring-brand-500 ring-offset-2 dark:ring-offset-neutral-900 shadow-sm font-bold z-10'
+                              : ''
+                          }`}
+                        >
+                          {item.questionNumber}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </aside>
               </div>
 
               {/* Modal Footer */}

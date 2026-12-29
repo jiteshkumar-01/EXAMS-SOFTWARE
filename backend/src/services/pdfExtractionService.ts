@@ -214,6 +214,13 @@ function matchInlineAnswer(line: string): AnswerOption | null {
   return null;
 }
 
+function normalizeDevanagariText(text: string): string {
+  return text
+    .normalize('NFC')
+    .replace(/([\u0900-\u097F])[ \t]+([\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963]+)/g, '$1$2')
+    .replace(/(^|\s)\u093F\s*([\u0915-\u0939\u0958-\u095F])/g, '$1$2\u093F');
+}
+
 function groupItemsIntoLines(subset: PositionedItem[]): PageTextLine[] {
   const rowBuckets: Array<{ y: number; items: PositionedItem[] }> = [];
   for (const item of subset) {
@@ -252,7 +259,7 @@ function groupItemsIntoLines(subset: PositionedItem[]): PageTextLine[] {
       }
       return {
         y: bucket.y,
-        text: lineText.replace(/\s+/g, ' ').trim().normalize('NFC')
+        text: normalizeDevanagariText(lineText.replace(/\s+/g, ' ').trim())
       };
     })
     .filter((g) => Boolean(g.text));
@@ -329,9 +336,9 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
       .filter((it) => (it.str || '').trim().length > 0)
       .map((it) => ({
         str: (it.str || '').trim().normalize('NFC'),
-        x: it.transform ? Math.round(it.transform[4]) : 0,
+        x: it.transform ? it.transform[4] : 0,
         y: it.transform ? Math.round(it.transform[5]) : 0,
-        width: it.width ? Math.round(it.width) : 0
+        width: it.width ?? 0
       }));
 
     const marginItems = items.filter((it) => it.y > vp.height - 55 || it.y < 55);
@@ -447,12 +454,12 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
       current.extraction.status = 'ocr_required';
     }
 
-    current.questionText = current.questionText.normalize('NFC');
+    current.questionText = normalizeDevanagariText(current.questionText);
     current.options = {
-      A: current.options.A.normalize('NFC'),
-      B: current.options.B.normalize('NFC'),
-      C: current.options.C.normalize('NFC'),
-      D: current.options.D.normalize('NFC')
+      A: normalizeDevanagariText(current.options.A),
+      B: normalizeDevanagariText(current.options.B),
+      C: normalizeDevanagariText(current.options.C),
+      D: normalizeDevanagariText(current.options.D)
     };
     current.language = detectLanguage(combined);
     questions.push(current);
@@ -696,7 +703,7 @@ export async function runHindiOcrOnImageBuffer(
   const worker = await createWorker(lang);
   try {
     const result = await worker.recognize(imageBuffer);
-    const text = (result.data.text || '').normalize('NFC').trim();
+    const text = normalizeDevanagariText((result.data.text || '').trim());
     const confidence = Math.max(0, Math.min(1, (result.data.confidence || 0) / 100));
     return { text, confidence };
   } finally {

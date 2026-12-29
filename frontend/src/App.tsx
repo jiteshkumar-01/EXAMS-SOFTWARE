@@ -21,6 +21,7 @@ import { StudentExamPage } from './pages/student/StudentExamPage';
 import { StudentResultPage } from './pages/student/StudentResultPage';
 import { StudentInstructionsPage } from './pages/student/StudentInstructionsPage';
 import { StudentLeaderboardPage } from './pages/student/StudentLeaderboardPage';
+import { StudentWrongQuestionsPage } from './pages/student/StudentWrongQuestionsPage';
 
 function RootRedirect() {
   const { user, loading } = useAuth();
@@ -176,6 +177,22 @@ export function App() {
                 element={
                   <ProtectedRoute role="student">
                     <StudentResultPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/student/wrong-questions"
+                element={
+                  <ProtectedRoute role="student">
+                    <StudentWrongQuestionsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/student/wrong-questions/:attemptId"
+                element={
+                  <ProtectedRoute role="student">
+                    <StudentWrongQuestionsPage />
                   </ProtectedRoute>
                 }
               />
