@@ -1032,9 +1032,7 @@ function extractIncorrectQuestionsForAttempt(
   const responseMap = new Map<string, string | null>();
   for (const r of attemptResponses || []) {
     const qId = r.questionId.toString();
-    if (!responseMap.has(qId)) {
-      responseMap.set(qId, r.selectedOption || null);
-    }
+    responseMap.set(qId, r.selectedOption || null);
   }
 
   const seenQuestionIds = new Set<string>();

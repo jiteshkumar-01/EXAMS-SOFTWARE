@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
+  AlertCircle,
   ArrowLeft,
   Calendar,
   CheckCircle2,
   ChevronRight,
+  ImageOff,
+  RefreshCw,
   Search,
   XCircle
 } from 'lucide-react';
@@ -76,6 +79,39 @@ function formatDayLabel(iso?: string): string {
   });
 }
 
+function getDayKey(iso?: string): string {
+  if (!iso) return 'unknown';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'unknown';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+function QuestionDiagram({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return (
+      <div className="mt-3 inline-flex items-center gap-2 rounded-md border border-dashed border-neutral-300 bg-neutral-100 px-3 py-2 text-xs text-neutral-500 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400">
+        <ImageOff className="h-4 w-4 shrink-0" />
+        <span>Diagram unavailable</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-3">
+      <img
+        src={src}
+        alt={alt}
+        onError={() => setFailed(true)}
+        className="max-h-72 max-w-full rounded-md border border-neutral-200 bg-white object-contain dark:border-neutral-700"
+      />
+    </div>
+  );
+}
+
 export function StudentWrongQuestionsPage() {
   const { attemptId } = useParams<{ attemptId: string }>();
   const navigate = useNavigate();
@@ -84,15 +120,19 @@ export function StudentWrongQuestionsPage() {
   const [summaries, setSummaries] = useState<WrongQuestionSummary[]>([]);
   const [detail, setDetail] = useState<AttemptWrongQuestionsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [search, setSearch] = useState('');
 
   const loadList = useCallback(async () => {
     setLoading(true);
+    setErrorMsg(null);
     try {
       const data = await api.get<WrongQuestionSummary[]>('/api/student/wrong-questions');
       setSummaries(data);
     } catch (err) {
-      toast('error', 'Failed to load wrong questions', err instanceof ApiError ? err.message : 'Error');
+      const msg = err instanceof ApiError ? err.message : 'Failed to load wrong questions';
+      setErrorMsg(msg);
+      toast('error', 'Failed to load wrong questions', msg);
     } finally {
       setLoading(false);
     }
@@ -101,12 +141,15 @@ export function StudentWrongQuestionsPage() {
   const loadDetail = useCallback(
     async (id: string) => {
       setLoading(true);
+      setErrorMsg(null);
       try {
         const data = await api.get<AttemptWrongQuestionsResponse>(`/api/student/wrong-questions/${id}`);
         setDetail(data);
       } catch (err) {
-        toast('error', 'Failed to load wrong questions', err instanceof ApiError ? err.message : 'Error');
+        const msg = err instanceof ApiError ? err.message : 'Failed to load wrong questions';
+        setErrorMsg(msg);
         setDetail(null);
+        toast('error', 'Failed to load wrong questions', msg);
       } finally {
         setLoading(false);
       }
@@ -135,6 +178,23 @@ export function StudentWrongQuestionsPage() {
     );
   }, [summaries, search]);
 
+  const groupedByDay = useMemo(() => {
+    const groups: Array<{ dayKey: string; dayLabel: string; items: WrongQuestionSummary[] }> = [];
+    const map = new Map<string, { dayKey: string; dayLabel: string; items: WrongQuestionSummary[] }>();
+
+    for (const item of filteredSummaries) {
+      const key = getDayKey(item.submittedAt);
+      let group = map.get(key);
+      if (!group) {
+        group = { dayKey: key, dayLabel: formatDayLabel(item.submittedAt), items: [] };
+        map.set(key, group);
+        groups.push(group);
+      }
+      group.items.push(item);
+    }
+    return groups;
+  }, [filteredSummaries]);
+
   if (attemptId) {
     if (loading) {
       return (
@@ -144,7 +204,7 @@ export function StudentWrongQuestionsPage() {
       );
     }
 
-    if (!detail) {
+    if (errorMsg || !detail) {
       return (
         <StudentLayout title="Wrong Questions – Day Wise">
           <div className="space-y-4">
@@ -157,9 +217,19 @@ export function StudentWrongQuestionsPage() {
               Back to Mock Tests
             </button>
             <EmptyState
-              icon={<XCircle className="h-7 w-7" />}
-              title="Attempt not found"
-              description="Unable to load wrong questions for this mock test attempt."
+              icon={<AlertCircle className="h-7 w-7 text-red-500" />}
+              title="Unable to load wrong questions"
+              description={errorMsg || 'This mock test attempt could not be found or is unavailable.'}
+              action={
+                <button
+                  type="button"
+                  onClick={() => loadDetail(attemptId)}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-brand-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-brand-700"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry
+                </button>
+              }
             />
           </div>
         </StudentLayout>
@@ -170,23 +240,23 @@ export function StudentWrongQuestionsPage() {
 
     return (
       <StudentLayout title={`Wrong Questions — ${detail.test.title}`}>
-        <div className="space-y-5">
+        <div className="space-y-5 min-w-0">
           {/* Top Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
-            <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
+            <div className="flex flex-wrap items-start sm:items-center gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => navigate('/student/wrong-questions')}
-                className="inline-flex items-center gap-1.5 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 Back to Mock Tests
               </button>
-              <div>
-                <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100 break-words">
                   {detail.test.title}
                 </h2>
-                <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-neutral-500">
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-neutral-500">
                   <span className="inline-flex items-center gap-1">
                     <Calendar className="h-3.5 w-3.5" />
                     {formatDayLabel(detail.attempt.submittedAt)}
@@ -199,7 +269,7 @@ export function StudentWrongQuestionsPage() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 shrink-0">
               <Badge variant={wrongQuestions.length > 0 ? 'red' : 'green'}>
                 Total Wrong Questions: {wrongQuestions.length}
               </Badge>
@@ -244,7 +314,7 @@ export function StudentWrongQuestionsPage() {
                     </div>
 
                     {/* Complete Original Question */}
-                    <div className="rounded-lg border border-neutral-200 bg-neutral-50/70 p-4 dark:border-neutral-800 dark:bg-neutral-950/60">
+                    <div className="rounded-lg border border-neutral-200 bg-neutral-50/70 p-3.5 sm:p-4 dark:border-neutral-800 dark:bg-neutral-950/60">
                       <p
                         lang={q.language === 'hi' ? 'hi' : undefined}
                         className="font-sans text-sm leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words"
@@ -252,13 +322,10 @@ export function StudentWrongQuestionsPage() {
                         {normalizeDevanagariText(q.questionText)}
                       </p>
                       {q.hasImage && (
-                        <div className="mt-3">
-                          <img
-                            src={`/api/student/attempts/${detail.attempt._id}/question-image/${q._id}`}
-                            alt={`Question ${q.questionNumber} diagram`}
-                            className="max-h-72 rounded-md border border-neutral-200 bg-white dark:border-neutral-700"
-                          />
-                        </div>
+                        <QuestionDiagram
+                          src={`/api/student/attempts/${detail.attempt._id}/question-image/${q._id}`}
+                          alt={`Question ${q.questionNumber} diagram`}
+                        />
                       )}
                     </div>
 
@@ -281,9 +348,9 @@ export function StudentWrongQuestionsPage() {
                         return (
                           <div
                             key={opt}
-                            className={`flex flex-wrap items-start justify-between gap-3 rounded-lg border p-3 text-sm ${cardClass}`}
+                            className={`flex flex-wrap items-start justify-between gap-2.5 rounded-lg border p-3 text-sm ${cardClass}`}
                           >
-                            <div className="flex min-w-0 flex-1 items-start gap-3">
+                            <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:gap-3">
                               <span
                                 className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-xs font-bold ${
                                   isCorrectOpt
@@ -312,7 +379,7 @@ export function StudentWrongQuestionsPage() {
                     </div>
 
                     {/* Selected vs Correct Answer Summary */}
-                    <div className="flex flex-wrap items-center gap-4 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-2.5 text-xs dark:border-neutral-800 dark:bg-neutral-950">
+                    <div className="flex flex-wrap items-center gap-4 rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-xs dark:border-neutral-800 dark:bg-neutral-950">
                       <div>
                         <span className="text-neutral-500">Your Answer: </span>
                         <span className="font-mono font-semibold text-red-600 dark:text-red-400">
@@ -339,9 +406,9 @@ export function StudentWrongQuestionsPage() {
   // List View: Wrong Questions – Day Wise
   return (
     <StudentLayout title="Wrong Questions – Day Wise">
-      <div className="space-y-5">
+      <div className="space-y-5 min-w-0">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
               Wrong Questions – Day Wise
             </h2>
@@ -349,7 +416,7 @@ export function StudentWrongQuestionsPage() {
               Click any completed mock test below to review all incorrectly answered questions together.
             </p>
           </div>
-          <div className="relative w-full sm:w-72">
+          <div className="relative w-full sm:w-72 shrink-0">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-neutral-400" />
             <input
               type="text"
@@ -363,57 +430,82 @@ export function StudentWrongQuestionsPage() {
 
         {loading ? (
           <CardSkeleton count={4} />
-        ) : filteredSummaries.length === 0 ? (
+        ) : errorMsg ? (
+          <EmptyState
+            icon={<AlertCircle className="h-7 w-7 text-red-500" />}
+            title="Failed to load mock tests"
+            description={errorMsg}
+            action={
+              <button
+                type="button"
+                onClick={loadList}
+                className="inline-flex items-center gap-1.5 rounded-md bg-brand-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-brand-700"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry
+              </button>
+            }
+          />
+        ) : groupedByDay.length === 0 ? (
           <EmptyState
             icon={<XCircle className="h-7 w-7" />}
             title="No completed mock tests found"
             description="Complete a mock test with released solutions to review your day-wise wrong questions here."
           />
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {filteredSummaries.map((item) => (
-              <button
-                key={item.attemptId}
-                type="button"
-                onClick={() => navigate(`/student/wrong-questions/${item.attemptId}`)}
-                className="flex items-center justify-between gap-4 rounded-lg border border-neutral-200 bg-white p-4 text-left transition-all hover:border-brand-500 hover:shadow-xs dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-brand-500"
-              >
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 truncate">
-                      {item.testTitle}
-                    </span>
-                    <span className="text-xs text-neutral-400">–</span>
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 dark:text-brand-400">
-                      <Calendar className="h-3.5 w-3.5" />
-                      {formatDate(item.submittedAt)}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-500">
-                    <span>{item.subject}</span>
-                    <span>·</span>
-                    <span className="font-mono">{item.attemptCode}</span>
-                    <span>·</span>
-                    <span>{formatDateTime(item.submittedAt)}</span>
-                    {item.score !== null && item.maxScore !== null && (
-                      <>
-                        <span>·</span>
-                        <span className="font-mono">
-                          Score: {item.score}/{item.maxScore}
-                        </span>
-                      </>
-                    )}
-                  </div>
+          <div className="space-y-6">
+            {groupedByDay.map((group) => (
+              <section key={group.dayKey} className="space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">
+                  <Calendar className="h-3.5 w-3.5 text-brand-600" />
+                  <span>{group.dayLabel}</span>
                 </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  {group.items.map((item) => (
+                    <button
+                      key={item.attemptId}
+                      type="button"
+                      onClick={() => navigate(`/student/wrong-questions/${item.attemptId}`)}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white p-4 text-left transition-all hover:border-brand-500 hover:shadow-xs dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-brand-500"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 break-words">
+                            {item.testTitle}
+                          </span>
+                          <span className="text-xs text-neutral-400">–</span>
+                          <span className="text-xs font-medium text-brand-600 dark:text-brand-400">
+                            {formatDate(item.submittedAt)}
+                          </span>
+                        </div>
 
-                <div className="flex shrink-0 items-center gap-2.5">
-                  <Badge variant={item.wrongCount > 0 ? 'red' : 'green'}>
-                    {item.wrongCount} Wrong
-                  </Badge>
-                  <ChevronRight className="h-4 w-4 text-neutral-400" />
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-neutral-500">
+                          <span>{item.subject}</span>
+                          <span>·</span>
+                          <span className="font-mono">{item.attemptCode}</span>
+                          <span>·</span>
+                          <span>{formatDateTime(item.submittedAt)}</span>
+                          {item.score !== null && item.maxScore !== null && (
+                            <>
+                              <span>·</span>
+                              <span className="font-mono">
+                                Score: {item.score}/{item.maxScore}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Badge variant={item.wrongCount > 0 ? 'red' : 'green'}>
+                          {item.wrongCount} Wrong
+                        </Badge>
+                        <ChevronRight className="h-4 w-4 text-neutral-400" />
+                      </div>
+                    </button>
+                  ))}
                 </div>
-              </button>
+              </section>
             ))}
           </div>
         )}

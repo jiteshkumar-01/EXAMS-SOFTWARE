@@ -316,9 +316,9 @@ export function AdminTimetablesPage() {
             }
           />
         ) : (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
             {/* Left: Timetable List */}
-            <div className="lg:col-span-5 space-y-3">
+            <div className="xl:col-span-4 min-w-0 space-y-3">
               {timetables.map((t) => {
                 const totalTasks = (t.dailySchedules || []).reduce(
                   (sum, d) => sum + (d.tasks?.length || 0),
@@ -400,7 +400,7 @@ export function AdminTimetablesPage() {
             </div>
 
             {/* Right: Daily Timetable Builder & PDF Manager */}
-            <div className="lg:col-span-7">
+            <div className="xl:col-span-8 min-w-0">
               {!selected ? (
                 <div className="rounded-xl border border-dashed border-neutral-300 bg-white p-8 text-center text-xs text-neutral-500 dark:border-neutral-800 dark:bg-neutral-900">
                   Select a timetable on the left to build daily study schedules or manage its PDF plan.
@@ -460,7 +460,7 @@ export function AdminTimetablesPage() {
                     <label className="block text-xs font-medium text-neutral-500 mb-2">
                       Select Day ({selected.totalDays} Days)
                     </label>
-                    <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 xl:grid-cols-11 gap-2">
+                    <div className="days-grid">
                       {Array.from({ length: selected.totalDays }, (_, i) => i + 1).map((dayNum) => {
                         const dayObj = selected.dailySchedules.find((d) => d.dayNumber === dayNum);
                         const count = dayObj?.tasks?.length || 0;
@@ -470,7 +470,7 @@ export function AdminTimetablesPage() {
                             key={dayNum}
                             type="button"
                             onClick={() => setActiveDay(dayNum)}
-                            className={`flex h-10 w-full items-center justify-center gap-1 rounded-md border px-2 text-xs font-medium tabular-nums whitespace-nowrap transition-colors ${
+                            className={`day-button gap-1 rounded-md border px-2 text-xs font-medium tabular-nums whitespace-nowrap transition-colors ${
                               active
                                 ? 'border-brand-600 bg-brand-600 text-white'
                                 : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700/70'
@@ -586,7 +586,7 @@ export function AdminTimetablesPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/60 p-4">
           <form
             onSubmit={handleSaveMeta}
-            className="w-full max-w-lg rounded-xl border border-neutral-200 bg-white p-5 space-y-4 dark:border-neutral-800 dark:bg-neutral-900"
+            className="max-h-[90vh] overflow-y-auto w-full max-w-lg rounded-xl border border-neutral-200 bg-white p-5 space-y-4 dark:border-neutral-800 dark:bg-neutral-900"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold">
@@ -701,7 +701,7 @@ export function AdminTimetablesPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/60 p-4">
           <form
             onSubmit={handleSaveTask}
-            className="w-full max-w-md rounded-xl border border-neutral-200 bg-white p-5 space-y-4 dark:border-neutral-800 dark:bg-neutral-900"
+            className="max-h-[90vh] overflow-y-auto w-full max-w-md rounded-xl border border-neutral-200 bg-white p-5 space-y-4 dark:border-neutral-800 dark:bg-neutral-900"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold">

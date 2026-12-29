@@ -929,7 +929,7 @@ export function StudentExamPage() {
       {/* FINAL REVIEW SUMMARY MODAL BEFORE SUBMISSION */}
       {submitOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/60 p-4">
-          <div className="w-full max-w-xl rounded-lg border border-neutral-200 bg-white p-5 space-y-4 shadow-xl dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="max-h-[90vh] overflow-y-auto w-full max-w-xl rounded-lg border border-neutral-200 bg-white p-5 space-y-4 shadow-xl dark:border-neutral-800 dark:bg-neutral-900">
             <div className="flex items-center justify-between border-b border-neutral-200 pb-3 dark:border-neutral-800">
               <h3 className="text-base font-semibold">Examination Summary &amp; Final Submit</h3>
               <button

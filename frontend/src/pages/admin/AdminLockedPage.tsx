@@ -284,7 +284,7 @@ export function AdminLockedPage() {
       {/* Attempt Detail Modal */}
       {detailModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/50 p-4">
-          <div className="w-full max-w-xl rounded-lg border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="max-h-[90vh] flex flex-col w-full max-w-xl rounded-lg border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
             <div className="flex items-center justify-between border-b border-neutral-200 pb-3 dark:border-neutral-800">
               <div>
                 <h3 className="text-sm font-semibold">

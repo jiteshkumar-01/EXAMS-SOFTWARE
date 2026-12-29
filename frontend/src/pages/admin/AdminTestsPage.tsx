@@ -309,11 +309,11 @@ export function AdminTestsPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/50 p-4">
           <form
             onSubmit={handleSaveEdit}
-            className="w-full max-w-lg rounded-lg border border-neutral-200 bg-white p-5 space-y-4 dark:border-neutral-800 dark:bg-neutral-900"
+            className="max-h-[90vh] overflow-y-auto w-full max-w-lg rounded-lg border border-neutral-200 bg-white p-5 space-y-4 dark:border-neutral-800 dark:bg-neutral-900"
           >
             <h3 className="text-base font-semibold">Edit Mock Test</h3>
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="col-span-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="sm:col-span-2">
                 <label className="font-medium">Title</label>
                 <input
                   type="text"
@@ -406,7 +406,7 @@ export function AdminTestsPage() {
       {/* Participants Modal */}
       {participantsTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/50 p-4">
-          <div className="w-full max-w-2xl rounded-lg border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="max-h-[90vh] flex flex-col w-full max-w-2xl rounded-lg border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
             <div className="flex items-center justify-between border-b border-neutral-200 pb-3 dark:border-neutral-800">
               <div>
                 <h3 className="text-sm font-semibold">{participantsTarget.test.title} — Participants</h3>
