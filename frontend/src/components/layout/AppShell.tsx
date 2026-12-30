@@ -137,9 +137,9 @@ export function AppShell({ title, navItems, children }: AppShellProps) {
   );
 
   return (
-    <div className="min-h-[100dvh] bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 flex overflow-x-hidden">
+    <div className="min-h-[100dvh] bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 flex overflow-x-clip">
       {/* Desktop Fixed Sidebar */}
-      <aside className="hidden md:block w-64 shrink-0 sticky top-0 h-screen">
+      <aside className="hidden md:fixed md:inset-y-0 md:left-0 md:z-30 md:block md:w-64">
         {renderSidebar(false)}
       </aside>
 
@@ -164,7 +164,7 @@ export function AppShell({ title, navItems, children }: AppShellProps) {
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 md:pl-64">
         <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between border-b border-neutral-200 bg-white/95 backdrop-blur-xs px-4 sm:px-6 dark:border-neutral-800 dark:bg-neutral-900/95">
           <div className="flex items-center gap-3 min-w-0">
             <button

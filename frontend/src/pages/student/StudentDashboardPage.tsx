@@ -4,13 +4,11 @@ import {
   AlertTriangle,
   BookOpen,
   Calendar,
-  ChevronRight,
   Clock,
   FileText,
   Lock,
   Play,
-  Search,
-  XCircle
+  Search
 } from 'lucide-react';
 import { StudentLayout } from '../../components/layout/StudentLayout';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
@@ -29,15 +27,6 @@ export function StudentDashboardPage() {
 
   const [tests, setTests] = useState<MockTest[]>([]);
   const [attempts, setAttempts] = useState<TestAttempt[]>([]);
-  const [wrongSummaries, setWrongSummaries] = useState<
-    Array<{
-      attemptId: string;
-      attemptCode: string;
-      testTitle: string;
-      submittedAt: string;
-      wrongCount: number;
-    }>
-  >([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('all');
@@ -48,24 +37,12 @@ export function StudentDashboardPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [testList, attemptList, wrongList] = await Promise.all([
+      const [testList, attemptList] = await Promise.all([
         api.get<MockTest[]>('/api/student/tests'),
-        api.get<TestAttempt[]>('/api/student/attempts'),
-        api
-          .get<
-            Array<{
-              attemptId: string;
-              attemptCode: string;
-              testTitle: string;
-              submittedAt: string;
-              wrongCount: number;
-            }>
-          >('/api/student/wrong-questions')
-          .catch(() => [])
+        api.get<TestAttempt[]>('/api/student/attempts')
       ]);
       setTests(testList);
       setAttempts(attemptList);
-      setWrongSummaries(wrongList);
     } catch (err) {
       toast('error', 'Error', err instanceof ApiError ? err.message : 'Failed to load tests');
     } finally {
@@ -188,62 +165,6 @@ export function StudentDashboardPage() {
             </div>
           </div>
         )}
-
-        {/* Wrong Questions – Day Wise Quick Access */}
-        <div className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-md bg-red-50 text-red-600 dark:bg-red-950/60 dark:text-red-400">
-                <XCircle className="h-4 w-4" />
-              </div>
-              <div>
-                <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                  Wrong Questions – Day Wise
-                </h3>
-                <p className="text-[11px] text-neutral-500">
-                  Review all incorrectly answered questions grouped by mock test and date.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate('/student/wrong-questions')}
-              className="inline-flex items-center gap-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
-            >
-              Open All
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          {wrongSummaries.length > 0 && (
-            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {wrongSummaries.slice(0, 3).map((item) => (
-                <button
-                  key={item.attemptId}
-                  type="button"
-                  onClick={() => navigate(`/student/wrong-questions/${item.attemptId}`)}
-                  className="flex items-center justify-between gap-2 rounded-md border border-neutral-200 bg-neutral-50/70 px-3 py-2 text-left text-xs transition-colors hover:border-brand-500 dark:border-neutral-800 dark:bg-neutral-950/60 dark:hover:border-brand-500"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-medium text-neutral-900 dark:text-neutral-100">
-                      {item.testTitle}
-                    </p>
-                    <p className="text-[11px] text-neutral-500">
-                      {new Date(item.submittedAt).toLocaleDateString(undefined, {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric'
-                      })}
-                    </p>
-                  </div>
-                  <Badge variant={item.wrongCount > 0 ? 'red' : 'green'}>
-                    {item.wrongCount} Wrong
-                  </Badge>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
 
         {/* Search & Filter */}
         <div className="flex flex-col sm:flex-row gap-2.5">
