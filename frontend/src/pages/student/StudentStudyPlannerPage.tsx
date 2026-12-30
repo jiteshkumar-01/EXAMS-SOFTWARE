@@ -406,33 +406,35 @@ export function StudentStudyPlannerPage() {
 
         {/* STEP 3: Daily Study Plan Browser */}
         <div className="rounded-xl border border-neutral-200 bg-white overflow-hidden dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="border-b border-neutral-200 p-4 space-y-3 dark:border-neutral-800">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold">Daily Study Plan</h3>
-              <div className="flex items-center gap-2 text-xs">
+          <div className="border-b border-neutral-200 p-4 space-y-3.5 dark:border-neutral-800">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                Daily Study Plan
+              </h3>
+              <div className="grid grid-cols-2 sm:flex items-center gap-2 text-xs">
                 <button
                   type="button"
                   disabled={activeDay <= 1}
                   onClick={() => setActiveDay((d) => Math.max(1, d - 1))}
-                  className="inline-flex items-center gap-1 rounded-md border border-neutral-300 px-2.5 py-1 font-medium disabled:opacity-40 dark:border-neutral-700"
+                  className="inline-flex items-center justify-center gap-1 rounded-md border border-neutral-300 bg-white px-3 py-2 sm:py-1.5 font-medium hover:bg-neutral-50 disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-800 dark:hover:bg-neutral-700"
                 >
-                  <ChevronLeft className="h-3.5 w-3.5" />
+                  <ChevronLeft className="h-3.5 w-3.5 shrink-0" />
                   Previous Day
                 </button>
                 <button
                   type="button"
                   disabled={activeDay >= timetable.totalDays}
                   onClick={() => setActiveDay((d) => Math.min(timetable.totalDays, d + 1))}
-                  className="inline-flex items-center gap-1 rounded-md border border-neutral-300 px-2.5 py-1 font-medium disabled:opacity-40 dark:border-neutral-700"
+                  className="inline-flex items-center justify-center gap-1 rounded-md border border-neutral-300 bg-white px-3 py-2 sm:py-1.5 font-medium hover:bg-neutral-50 disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-800 dark:hover:bg-neutral-700"
                 >
                   Next Day
-                  <ChevronRight className="h-3.5 w-3.5" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                 </button>
               </div>
             </div>
 
-            {/* Day Pills */}
-            <div className="flex flex-wrap gap-1.5">
+            {/* Responsive Day Grid (6/row desktop, 4/row tablet, 3-4/row mobile) */}
+            <div className="days-grid">
               {Array.from({ length: timetable.totalDays }, (_, i) => i + 1).map((dayNum) => {
                 const dayObj = timetable.dailySchedules.find((d) => d.dayNumber === dayNum);
                 const dTasks = dayObj?.tasks || [];
@@ -446,18 +448,18 @@ export function StudentStudyPlannerPage() {
                     key={dayNum}
                     type="button"
                     onClick={() => setActiveDay(dayNum)}
-                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    className={`day-button rounded-md text-xs font-medium transition-colors ${
                       isActive
-                        ? 'bg-brand-600 text-white'
+                        ? 'bg-brand-600 text-white shadow-xs'
                         : allDone
-                        ? 'border border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300'
+                        ? 'border border-emerald-500/40 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-700/60 dark:bg-emerald-950/40 dark:text-emerald-300'
                         : isToday
-                        ? 'border border-brand-400 bg-brand-50 text-brand-700 dark:border-brand-700 dark:bg-brand-950/30 dark:text-brand-300'
-                        : 'border border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'
+                        ? 'border border-brand-500/60 bg-brand-50 text-brand-700 hover:bg-brand-100 dark:border-brand-700 dark:bg-brand-950/30 dark:text-brand-300'
+                        : 'border border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-800/80 dark:text-neutral-300 dark:hover:bg-neutral-800'
                     }`}
                   >
-                    Day {dayNum}
-                    {allDone && <CheckCircle2 className="h-3 w-3" />}
+                    <span>Day {dayNum}</span>
+                    {allDone && <CheckCircle2 className="h-3 w-3 shrink-0" />}
                   </button>
                 );
               })}
@@ -465,15 +467,15 @@ export function StudentStudyPlannerPage() {
           </div>
 
           {/* Active Day Header */}
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-neutral-50 px-4 py-2.5 text-xs dark:bg-neutral-950">
-            <div className="flex items-center gap-2 font-semibold">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-neutral-50 px-4 py-3 text-xs dark:bg-neutral-950">
+            <div className="flex flex-wrap items-center gap-2 font-semibold">
               <span>
                 DAY {activeDay}
                 {activeDaySchedule?.date ? ` – ${formatDate(activeDaySchedule.date)}` : ''}
               </span>
               {activeDay === currentDayNumber && <Badge variant="amber">Today</Badge>}
             </div>
-            <div className="flex items-center gap-3 text-neutral-500">
+            <div className="flex flex-wrap items-center gap-3 text-neutral-500">
               <span>
                 {activeDayCompleted} / {activeTasks.length} completed
               </span>
@@ -481,13 +483,70 @@ export function StudentStudyPlannerPage() {
             </div>
           </div>
 
-          {/* Active Day Table */}
+          {/* Active Day Tasks (Mobile Cards + Desktop Table) */}
           {activeTasks.length === 0 ? (
             <div className="p-8 text-center text-xs text-neutral-500">
               No tasks added for Day {activeDay}.
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              {/* Mobile Task Cards */}
+              <div className="divide-y divide-neutral-100 md:hidden dark:divide-neutral-800">
+                {activeTasks.map((task) => {
+                  const done = completedSet.has(task._id);
+                  return (
+                    <label
+                      key={task._id}
+                      className={`flex cursor-pointer items-start gap-3 p-4 text-xs ${
+                        done ? 'bg-emerald-50/30 dark:bg-emerald-950/10' : ''
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={done}
+                        disabled={togglingTaskId === task._id}
+                        onChange={() => handleToggleTask(task._id, activeDay, done)}
+                        className="mt-0.5 h-4 w-4 shrink-0 rounded accent-brand-600"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-brand-600 dark:text-brand-400">
+                            {task.subject}
+                          </span>
+                          <span className="font-mono text-[11px] text-neutral-500">
+                            {task.estimatedMinutes} min
+                          </span>
+                        </div>
+                        <p className={done ? 'line-through text-neutral-500' : 'font-medium'}>
+                          {task.topic}
+                        </p>
+                        {task.description && (
+                          <p className="text-[11px] text-neutral-500">{task.description}</p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <Badge
+                            variant={
+                              task.priority === 'high'
+                                ? 'red'
+                                : task.priority === 'low'
+                                ? 'neutral'
+                                : 'blue'
+                            }
+                          >
+                            {task.priority}
+                          </Badge>
+                          <Badge variant={done ? 'green' : 'amber'}>
+                            {done ? 'Completed' : 'Pending'}
+                          </Badge>
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-neutral-200 bg-neutral-50 text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950">
                   <tr>
@@ -549,7 +608,8 @@ export function StudentStudyPlannerPage() {
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </div>
       </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   FileText,
@@ -31,6 +31,15 @@ export function AppShell({ title, navItems, children }: AppShellProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [mobileOpen]);
 
   const handleLogout = async () => {
     setMobileOpen(false);
@@ -135,17 +144,24 @@ export function AppShell({ title, navItems, children }: AppShellProps) {
       </aside>
 
       {/* Mobile Navigation Drawer */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex md:hidden">
-          <div
-            className="fixed inset-0 bg-neutral-950/60"
-            onClick={() => setMobileOpen(false)}
-          />
-          <div className="relative z-10 h-[100dvh] w-72 max-w-[85vw]">
-            {renderSidebar(true)}
-          </div>
+      <div
+        className={`fixed inset-0 z-50 flex md:hidden transition-opacity duration-200 ${
+          mobileOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+        aria-hidden={!mobileOpen}
+      >
+        <div
+          className="fixed inset-0 bg-neutral-950/60 backdrop-blur-[1px]"
+          onClick={() => setMobileOpen(false)}
+        />
+        <div
+          className={`relative z-10 h-[100dvh] w-72 max-w-[85vw] transform transition-transform duration-200 ease-out ${
+            mobileOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
+        >
+          {renderSidebar(true)}
         </div>
-      )}
+      </div>
 
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">

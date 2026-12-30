@@ -20,8 +20,8 @@
 /* Responsive Study Timetable Days Grid */
 .days-grid {
   display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
   width: 100%;
   align-items: stretch;
 }
@@ -30,29 +30,25 @@
   width: 100%;
   min-width: 0;
   min-height: 42px;
-  display: flex;
+  padding: 0.45rem 0.5rem;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   box-sizing: border-box;
+  white-space: nowrap;
 }
 
 @media (max-width: 1024px) {
   .days-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 600px) {
-  .days-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
   }
 }
 
-@media (max-width: 360px) {
+@media (max-width: 400px) {
   .days-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
+    gap: 6px;
   }
 }
 
