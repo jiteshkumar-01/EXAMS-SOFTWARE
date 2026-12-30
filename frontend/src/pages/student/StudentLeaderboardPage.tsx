@@ -115,8 +115,8 @@ export function StudentLeaderboardPage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-3">
-              <div className="relative max-w-xs flex-1">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative w-full sm:max-w-xs flex-1">
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-neutral-400" />
                 <input
                   type="text"
