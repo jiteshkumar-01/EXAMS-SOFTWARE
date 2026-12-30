@@ -30,6 +30,7 @@ export interface ITest extends Document {
     originalName: string;
     storedName: string;
     storagePath: string;
+    gridFsId?: string;
     mimeType: string;
     sizeBytes: number;
     sha256: string;
@@ -48,6 +49,7 @@ export interface ITest extends Document {
     originalName: string;
     storedName: string;
     storagePath: string;
+    gridFsId?: string;
     sizeBytes: number;
     pageCount: number;
   };
@@ -128,6 +130,7 @@ const testSchema = new Schema<ITest>(
       originalName: { type: String, required: true },
       storedName: { type: String, required: true },
       storagePath: { type: String, required: true },
+      gridFsId: { type: String },
       mimeType: { type: String, required: true },
       sizeBytes: { type: Number, required: true },
       sha256: { type: String, required: true },
@@ -150,6 +153,7 @@ const testSchema = new Schema<ITest>(
       originalName: String,
       storedName: String,
       storagePath: String,
+      gridFsId: String,
       sizeBytes: Number,
       pageCount: Number
     },

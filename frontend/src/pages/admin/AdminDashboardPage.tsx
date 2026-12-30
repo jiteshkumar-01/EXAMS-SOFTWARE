@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import {
   Activity,
   CheckCircle2,
   Clock,
   FileCheck2,
   FileEdit,
-  FilePlus2,
   FileText,
   Lock,
   Users
@@ -78,22 +76,6 @@ export function AdminDashboardPage() {
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
               Real-time examination metrics, participation trends, and security status.
             </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link
-              to="/admin/monitor"
-              className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200"
-            >
-              <Activity className="h-3.5 w-3.5 text-brand-600" />
-              Live Monitor
-            </Link>
-            <Link
-              to="/admin/upload"
-              className="inline-flex items-center gap-1.5 rounded-md bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700"
-            >
-              <FilePlus2 className="h-3.5 w-3.5" />
-              Upload PDF Test
-            </Link>
           </div>
         </div>
 

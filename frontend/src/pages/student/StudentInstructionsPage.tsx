@@ -24,6 +24,9 @@ export function StudentInstructionsPage() {
 
   const [test, setTest] = useState<MockTest | null>(null);
   const [attempts, setAttempts] = useState<TestAttempt[]>([]);
+  const [attemptsUsed, setAttemptsUsed] = useState(0);
+  const [attemptsRemaining, setAttemptsRemaining] = useState(0);
+  const [maxAttempts, setMaxAttempts] = useState(1);
   const [isAvailableNow, setIsAvailableNow] = useState(false);
   const [loading, setLoading] = useState(true);
   const [accepted, setAccepted] = useState(false);
@@ -32,12 +35,22 @@ export function StudentInstructionsPage() {
   useEffect(() => {
     if (!id) return;
     api
-      .get<{ test: MockTest; attempts: TestAttempt[]; isAvailableNow: boolean }>(
-        `/api/student/tests/${id}`
-      )
+      .get<{
+        test: MockTest;
+        attempts: TestAttempt[];
+        attemptsUsed?: number;
+        attemptsRemaining?: number;
+        maxAttempts?: number;
+        isAvailableNow: boolean;
+      }>(`/api/student/tests/${id}`)
       .then((res) => {
         setTest(res.test);
         setAttempts(res.attempts);
+        const maxAtt = res.maxAttempts ?? res.test.maxAttempts ?? 1;
+        const used = res.attemptsUsed ?? res.attempts.length;
+        setMaxAttempts(maxAtt);
+        setAttemptsUsed(used);
+        setAttemptsRemaining(res.attemptsRemaining ?? Math.max(0, maxAtt - used));
         setIsAvailableNow(res.isAvailableNow);
       })
       .catch((err) => {
@@ -80,6 +93,7 @@ export function StudentInstructionsPage() {
   const totalQuestions = test.examConfig?.totalQuestions || 0;
   const totalMarks = test.examConfig?.totalMarks || 0;
   const sections = test.examConfig?.sections || [];
+  const attemptsExhausted = attemptsRemaining <= 0 && !activeAttempt;
 
   return (
     <StudentLayout title="Pre-Exam Instructions">
@@ -140,6 +154,34 @@ export function StudentInstructionsPage() {
                 <span className="text-red-500">
                   / -{test.examConfig?.negativeMarksPerWrong ?? 0.5}
                 </span>
+              </span>
+            </div>
+          </div>
+
+          {/* Attempt Tracking Banner */}
+          <div className="mt-3 grid grid-cols-3 gap-2 rounded-md border border-neutral-200 bg-neutral-50 p-3 text-xs dark:border-neutral-800 dark:bg-neutral-950">
+            <div>
+              <span className="block text-[11px] text-neutral-500">Maximum Attempts</span>
+              <span className="mt-0.5 block font-mono text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                {maxAttempts}
+              </span>
+            </div>
+            <div>
+              <span className="block text-[11px] text-neutral-500">Attempts Used</span>
+              <span className="mt-0.5 block font-mono text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                {attemptsUsed}
+              </span>
+            </div>
+            <div>
+              <span className="block text-[11px] text-neutral-500">Attempts Remaining</span>
+              <span
+                className={`mt-0.5 block font-mono text-sm font-semibold ${
+                  attemptsRemaining > 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-red-600 dark:text-red-400'
+                }`}
+              >
+                {attemptsRemaining}
               </span>
             </div>
           </div>
@@ -243,23 +285,34 @@ export function StudentInstructionsPage() {
             </div>
           )}
 
-          <div className="flex items-center justify-between pt-2">
+          {attemptsExhausted && (
+            <div className="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              Maximum attempts ({maxAttempts}/{maxAttempts}) reached for this mock test. You can review your completed scorecards from Attempt History.
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
             <span className="flex items-center gap-1.5 text-[11px] text-neutral-500">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-              Timer starts only when you click Start Test
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+              Timer starts only when you click Start Mock Test
             </span>
             <button
               type="button"
-              disabled={!accepted || starting || (!isAvailableNow && !activeAttempt)}
+              disabled={!accepted || starting || attemptsExhausted || (!isAvailableNow && !activeAttempt)}
               onClick={handleStartTest}
-              className="inline-flex items-center gap-2 rounded-md bg-brand-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-40"
+              className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-md bg-brand-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Play className="h-4 w-4" />
               {starting
                 ? 'Starting Exam...'
+                : attemptsExhausted
+                ? 'Maximum Attempts Reached'
                 : activeAttempt
                 ? 'Resume Examination'
-                : 'Start Test'}
+                : attemptsUsed > 0 && attemptsRemaining > 0
+                ? `Start Mock Test (${attemptsRemaining} Attempt${attemptsRemaining > 1 ? 's' : ''} Remaining)`
+                : 'Start Mock Test'}
             </button>
           </div>
         </div>

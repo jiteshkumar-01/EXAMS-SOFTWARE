@@ -143,6 +143,7 @@ export interface MockTest {
   isUpcoming?: boolean;
   isExpired?: boolean;
   attemptsUsed?: number;
+  attemptsRemaining?: number;
   activeAttempt?: {
     _id: string;
     attemptCode: string;
@@ -213,6 +214,11 @@ export interface TestAttempt {
   unlockedAt?: string;
   responses?: AttemptResponse[];
   result?: AttemptResult;
+  attemptSummary?: {
+    maxAttempts: number;
+    attemptsUsed: number;
+    attemptsRemaining: number;
+  };
   createdAt: string;
   updatedAt: string;
 }
@@ -302,4 +308,21 @@ export interface StudentTimetableSummary extends StudyTimetable {
   currentDayNumber: number;
   isUpcoming: boolean;
   isExpired: boolean;
+}
+
+export interface CutoffDocument {
+  _id: string;
+  title: string;
+  examYear: number;
+  category: string;
+  description?: string;
+  sourceInfo?: string;
+  isPublished: boolean;
+  createdAt: string;
+  updatedAt: string;
+  pdf?: {
+    originalName: string;
+    sizeBytes: number;
+    pageCount: number;
+  };
 }

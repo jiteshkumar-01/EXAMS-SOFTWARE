@@ -52,8 +52,44 @@ export function formatDuration(totalSeconds: number): string {
 
 export function normalizeDevanagariText(text?: string | null): string {
   if (!text) return '';
-  return text
+  let out = String(text);
+
+  // Repair UTF-8-as-Latin1 mojibake if detected
+  if (!/[\u0900-\u097F]/.test(out) && /(?:à¤|à¥|Ã[\u0080-\u00BF]|Â[\u0080-\u00BF])/.test(out)) {
+    try {
+      const bytes = Uint8Array.from(out, (ch) => ch.charCodeAt(0) & 0xff);
+      const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      if (/[\u0900-\u097F]/.test(decoded) && !decoded.includes('\uFFFD')) {
+        out = decoded;
+      }
+    } catch {
+      // Keep original if not valid UTF-8 sequence
+    }
+  }
+
+  // Decode accidental HTML entities without stripping math symbols
+  if (out.includes('&')) {
+    out = out
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&#(\d+);/g, (_m, dec) => {
+        const cp = Number(dec);
+        return cp >= 32 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+      })
+      .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => {
+        const cp = parseInt(hex, 16);
+        return cp >= 32 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+      });
+  }
+
+  return out
+    .replace(/[\uFFFD\uFEFF\u00AD\u200B]/g, '')
     .normalize('NFC')
     .replace(/([\u0900-\u097F])[ \t]+([\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963]+)/g, '$1$2')
+    .replace(/\u094D[ \t]+([\u0915-\u0939\u0958-\u095F])/g, '\u094D$1')
     .replace(/(^|\s)\u093F\s*([\u0915-\u0939\u0958-\u095F])/g, '$1$2\u093F');
 }

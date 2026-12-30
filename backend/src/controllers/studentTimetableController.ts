@@ -1,10 +1,10 @@
-import fs from 'fs';
 import { Response } from 'express';
 import { Types } from 'mongoose';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { StudyTimetable, IStudyTimetable } from '../models/StudyTimetable.js';
 import { StudentStudyProgress } from '../models/StudentStudyProgress.js';
 import { AppError } from '../utils/errors.js';
+import { streamStoredFile } from '../services/pdfService.js';
 import { toggleTaskProgressSchema } from '../validators/schemas.js';
 
 function sanitizeTimetableForStudent(t: IStudyTimetable | Record<string, unknown>) {
@@ -312,17 +312,21 @@ export async function streamStudentTimetablePdf(
     isPublished: true
   }).lean();
 
-  if (!timetable || !timetable.pdf?.storagePath || !fs.existsSync(timetable.pdf.storagePath)) {
+  if (!timetable || !timetable.pdf) {
     throw new AppError('Study plan PDF not found.', 404, 'PDF_NOT_FOUND');
   }
 
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader(
-    'Content-Disposition',
-    `inline; filename="${timetable.pdf.originalName || 'study-plan.pdf'}"`
-  );
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
+  const safeFilename = encodeURIComponent(timetable.pdf.originalName || 'study-plan.pdf');
+  const disposition = req.query.download === '1' ? 'attachment' : 'inline';
 
-  fs.createReadStream(timetable.pdf.storagePath).pipe(res);
+  const streamed = await streamStoredFile(timetable.pdf, res, {
+    'Content-Type': 'application/pdf',
+    'Content-Disposition': `${disposition}; filename*=UTF-8''${safeFilename}`,
+    'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+    'X-Content-Type-Options': 'nosniff'
+  });
+
+  if (!streamed) {
+    throw new AppError('Study plan PDF not found.', 404, 'PDF_NOT_FOUND');
+  }
 }

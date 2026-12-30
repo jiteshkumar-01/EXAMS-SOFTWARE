@@ -28,9 +28,15 @@ interface ResultResponse {
   attempt: {
     _id: string;
     attemptCode: string;
+    attemptNumber?: number;
     durationUsedSeconds: number;
     violationCount: number;
     result?: AttemptResult;
+  };
+  attemptSummary?: {
+    maxAttempts: number;
+    attemptsUsed: number;
+    attemptsRemaining: number;
   };
   test: MockTest;
   revealSolutions: boolean;
@@ -182,7 +188,14 @@ export function StudentResultPage() {
             <ArrowLeft className="h-3.5 w-3.5" />
             Back to Attempt History
           </Link>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {data.attemptSummary && (
+              <span className="rounded-md border border-neutral-200 bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
+                Attempt #{attempt.attemptNumber || data.attemptSummary.attemptsUsed} · Max:{' '}
+                {data.attemptSummary.maxAttempts} · Used: {data.attemptSummary.attemptsUsed} ·
+                Remaining: {data.attemptSummary.attemptsRemaining}
+              </span>
+            )}
             {r.passed !== null && r.passed !== undefined && (
               <Badge variant={r.passed ? 'green' : 'red'}>
                 {r.passed ? 'Qualified' : 'Not Qualified'}

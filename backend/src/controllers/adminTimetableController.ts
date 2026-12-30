@@ -5,7 +5,12 @@ import { StudyTimetable, IStudyTimetable, IDailySchedule } from '../models/Study
 import { StudentStudyProgress } from '../models/StudentStudyProgress.js';
 import { AdminAuditLog } from '../models/AdminAuditLog.js';
 import { AppError } from '../utils/errors.js';
-import { copyStoredPdf, deleteStoredPdf, validateAndProcessPdf } from '../services/pdfService.js';
+import {
+  copyStoredPdf,
+  deleteStoredPdf,
+  streamStoredFile,
+  validateAndProcessPdf
+} from '../services/pdfService.js';
 import {
   createTimetableSchema,
   studyTaskSchema,
@@ -89,6 +94,7 @@ export async function createAdminTimetable(req: AuthenticatedRequest, res: Respo
 
   let pdfMeta: IStudyTimetable['pdf'] | undefined;
   let pdfPath: string | undefined;
+  let pdfGridFsId: string | undefined;
   if (req.file) {
     const processed = await validateAndProcessPdf(
       req.file.buffer,
@@ -96,10 +102,12 @@ export async function createAdminTimetable(req: AuthenticatedRequest, res: Respo
       req.file.mimetype
     );
     pdfPath = processed.storagePath;
+    pdfGridFsId = processed.gridFsId;
     pdfMeta = {
       originalName: processed.originalName,
       storedName: processed.storedName,
       storagePath: processed.storagePath,
+      gridFsId: processed.gridFsId,
       mimeType: processed.mimeType,
       sizeBytes: processed.sizeBytes,
       pageCount: processed.pageCount
@@ -146,7 +154,7 @@ export async function createAdminTimetable(req: AuthenticatedRequest, res: Respo
 
     res.status(201).json({ success: true, data: sanitizeTimetable(timetable) });
   } catch (err) {
-    if (pdfPath) await deleteStoredPdf(pdfPath);
+    if (pdfPath || pdfGridFsId) await deleteStoredPdf(pdfPath, pdfGridFsId);
     throw err;
   }
 }
@@ -193,12 +201,13 @@ export async function deleteAdminTimetable(req: AuthenticatedRequest, res: Respo
   }
 
   const pdfPath = timetable.pdf?.storagePath;
+  const pdfGridFsId = timetable.pdf?.gridFsId;
   await Promise.all([
     StudyTimetable.findByIdAndDelete(timetable._id),
     StudentStudyProgress.deleteMany({ timetableId: timetable._id })
   ]);
 
-  if (pdfPath) await deleteStoredPdf(pdfPath);
+  if (pdfPath || pdfGridFsId) await deleteStoredPdf(pdfPath, pdfGridFsId);
 
   await AdminAuditLog.create({
     adminId: req.user!.id,
@@ -234,17 +243,22 @@ export async function duplicateAdminTimetable(req: AuthenticatedRequest, res: Re
 
   let copiedPdf: IStudyTimetable['pdf'] | undefined;
   let copiedPdfPath: string | undefined;
-  if (source.pdf?.storagePath && fs.existsSync(source.pdf.storagePath)) {
-    const copy = await copyStoredPdf(source.pdf.storagePath);
-    copiedPdfPath = copy.storagePath;
-    copiedPdf = {
-      originalName: source.pdf.originalName,
-      storedName: copy.storedName,
-      storagePath: copy.storagePath,
-      mimeType: source.pdf.mimeType,
-      sizeBytes: source.pdf.sizeBytes,
-      pageCount: source.pdf.pageCount
-    };
+  if (source.pdf?.storagePath || source.pdf?.gridFsId) {
+    try {
+      const copy = await copyStoredPdf(source.pdf.storagePath, source.pdf.gridFsId);
+      copiedPdfPath = copy.storagePath;
+      copiedPdf = {
+        originalName: source.pdf.originalName,
+        storedName: copy.storedName,
+        storagePath: copy.storagePath,
+        gridFsId: copy.gridFsId,
+        mimeType: source.pdf.mimeType,
+        sizeBytes: source.pdf.sizeBytes,
+        pageCount: source.pdf.pageCount
+      };
+    } catch {
+      // Source PDF missing; duplicate without PDF
+    }
   }
 
   const clonedSchedules = (source.dailySchedules || []).map((day) => ({
@@ -293,12 +307,14 @@ export async function uploadTimetablePdf(req: AuthenticatedRequest, res: Respons
     req.file.mimetype
   );
   const oldPath = timetable.pdf?.storagePath;
+  const oldGridFsId = timetable.pdf?.gridFsId;
 
   timetable.pdfPath = processed.storagePath;
   timetable.pdf = {
     originalName: processed.originalName,
     storedName: processed.storedName,
     storagePath: processed.storagePath,
+    gridFsId: processed.gridFsId,
     mimeType: processed.mimeType,
     sizeBytes: processed.sizeBytes,
     pageCount: processed.pageCount
@@ -306,7 +322,7 @@ export async function uploadTimetablePdf(req: AuthenticatedRequest, res: Respons
   timetable.updatedBy = req.user!.id as unknown as typeof timetable.updatedBy;
   await timetable.save();
 
-  if (oldPath) await deleteStoredPdf(oldPath);
+  if (oldPath || oldGridFsId) await deleteStoredPdf(oldPath, oldGridFsId);
 
   res.json({ success: true, data: sanitizeTimetable(timetable) });
 }
@@ -318,26 +334,33 @@ export async function deleteTimetablePdf(req: AuthenticatedRequest, res: Respons
   }
 
   const oldPath = timetable.pdf?.storagePath;
+  const oldGridFsId = timetable.pdf?.gridFsId;
   timetable.pdfPath = undefined;
   timetable.pdf = undefined;
   timetable.updatedBy = req.user!.id as unknown as typeof timetable.updatedBy;
   await timetable.save();
 
-  if (oldPath) await deleteStoredPdf(oldPath);
+  if (oldPath || oldGridFsId) await deleteStoredPdf(oldPath, oldGridFsId);
 
   res.json({ success: true, data: sanitizeTimetable(timetable) });
 }
 
 export async function streamAdminTimetablePdf(req: AuthenticatedRequest, res: Response): Promise<void> {
   const timetable = await StudyTimetable.findById(req.params.id).lean();
-  if (!timetable || !timetable.pdf?.storagePath || !fs.existsSync(timetable.pdf.storagePath)) {
+  if (!timetable || !timetable.pdf) {
     throw new AppError('Timetable PDF not found.', 404, 'PDF_NOT_FOUND');
   }
 
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="${timetable.pdf.originalName || 'study-plan.pdf'}"`);
-  res.setHeader('Cache-Control', 'no-store, private');
-  fs.createReadStream(timetable.pdf.storagePath).pipe(res);
+  const safeFilename = encodeURIComponent(timetable.pdf.originalName || 'study-plan.pdf');
+  const streamed = await streamStoredFile(timetable.pdf, res, {
+    'Content-Type': 'application/pdf',
+    'Content-Disposition': `inline; filename*=UTF-8''${safeFilename}`,
+    'Cache-Control': 'no-store, private'
+  });
+
+  if (!streamed) {
+    throw new AppError('Timetable PDF not found.', 404, 'PDF_NOT_FOUND');
+  }
 }
 
 export async function addDailyTask(req: AuthenticatedRequest, res: Response): Promise<void> {

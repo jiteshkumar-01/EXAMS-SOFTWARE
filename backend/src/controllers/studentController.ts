@@ -1,4 +1,3 @@
-import fs from 'fs';
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { Test, ITest } from '../models/Test.js';
@@ -8,6 +7,7 @@ import { TestAttempt, ITestAttempt, IAttemptResult, ISectionResult } from '../mo
 import { ViolationLog } from '../models/ViolationLog.js';
 import { AppError } from '../utils/errors.js';
 import { generateCode } from '../utils/auth.js';
+import { streamStoredFile } from '../services/pdfService.js';
 import {
   computeRemainingSeconds,
   lockAttemptWithReason,
@@ -120,12 +120,17 @@ export async function listStudentTests(req: AuthenticatedRequest, res: Response)
   const data = tests.map((t) => {
     const myAttempts = attemptsByTest.get(t._id.toString()) || [];
     const active = myAttempts.find((a) => a.status === 'in_progress' || a.status === 'locked');
+    const attemptsUsed = myAttempts.length;
+    const maxAttempts = t.maxAttempts || 1;
+    const attemptsRemaining = Math.max(0, maxAttempts - attemptsUsed);
     return {
       ...sanitizeTestForStudent(t),
       isAvailableNow: isTestAvailableNow(t, now),
       isUpcoming: Boolean(t.availableFrom && now < new Date(t.availableFrom)),
       isExpired: Boolean(t.availableUntil && now > new Date(t.availableUntil)),
-      attemptsUsed: myAttempts.length,
+      maxAttempts,
+      attemptsUsed,
+      attemptsRemaining,
       activeAttempt: active
         ? {
             _id: active._id,
@@ -156,11 +161,18 @@ export async function getStudentTestDetails(req: AuthenticatedRequest, res: Resp
     .sort({ attemptNumber: -1 })
     .lean();
 
+  const attemptsUsed = attempts.length;
+  const maxAttempts = test.maxAttempts || 1;
+  const attemptsRemaining = Math.max(0, maxAttempts - attemptsUsed);
+
   res.json({
     success: true,
     data: {
       test: sanitizeTestForStudent(test),
       attempts,
+      attemptsUsed,
+      attemptsRemaining,
+      maxAttempts,
       isAvailableNow: isTestAvailableNow(test, new Date())
     }
   });
@@ -214,21 +226,54 @@ export async function startTestAttempt(req: AuthenticatedRequest, res: Response)
   }
 
   const initialSeconds = test.durationMinutes * 60;
-  const attempt = await TestAttempt.create({
-    attemptCode: generateCode('ATT', 6),
-    testId: test._id,
-    studentId: req.user!.id,
-    attemptNumber: previousCount + 1,
-    status: 'in_progress',
-    startedAt: now,
-    lastResumedAt: now,
-    remainingSeconds: initialSeconds,
-    currentPage: 1,
-    currentQuestionIndex: 0,
-    fullscreenActive: false,
-    sessionId: req.user!.sessionId,
-    responses: []
-  });
+  let attempt: ITestAttempt;
+  try {
+    attempt = await TestAttempt.create({
+      attemptCode: generateCode('ATT', 6),
+      testId: test._id,
+      studentId: req.user!.id,
+      attemptNumber: previousCount + 1,
+      status: 'in_progress',
+      startedAt: now,
+      lastResumedAt: now,
+      remainingSeconds: initialSeconds,
+      currentPage: 1,
+      currentQuestionIndex: 0,
+      fullscreenActive: false,
+      sessionId: req.user!.sessionId,
+      responses: []
+    });
+  } catch (err: unknown) {
+    const mongoErr = err as { code?: number };
+    if (mongoErr?.code === 11000) {
+      // Concurrent start request (double-click or multi-tab race)
+      const raceOpen = await TestAttempt.findOne({
+        testId: test._id,
+        studentId: req.user!.id,
+        status: { $in: ['in_progress', 'locked'] }
+      });
+      if (raceOpen) {
+        const sync = await syncAndAutoExpireAttempt(raceOpen, test.durationMinutes * 60, now);
+        if (!sync.expired) {
+          res.json({
+            success: true,
+            data: {
+              attempt: raceOpen,
+              remainingSeconds: sync.remainingSeconds,
+              test: sanitizeTestForStudent(test)
+            }
+          });
+          return;
+        }
+      }
+      throw new AppError(
+        `Maximum attempts (${test.maxAttempts}) reached for this mock test.`,
+        403,
+        'MAX_ATTEMPTS_REACHED'
+      );
+    }
+    throw err;
+  }
 
   emitToAdmins('attempt:started', {
     attemptId: attempt._id.toString(),
@@ -255,11 +300,38 @@ export async function startTestAttempt(req: AuthenticatedRequest, res: Response)
 
 export async function listStudentAttempts(req: AuthenticatedRequest, res: Response): Promise<void> {
   const attempts = await TestAttempt.find({ studentId: req.user!.id })
-    .populate('testId', 'title subject testCode durationMinutes examConfig pdf.pageCount')
+    .populate('testId', 'title subject testCode durationMinutes maxAttempts examConfig pdf.pageCount')
     .sort({ createdAt: -1 })
     .lean();
 
-  res.json({ success: true, data: attempts });
+  const countByTest = new Map<string, number>();
+  for (const a of attempts) {
+    const tid =
+      typeof a.testId === 'object' && a.testId !== null && '_id' in a.testId
+        ? (a.testId as { _id: { toString(): string } })._id.toString()
+        : String(a.testId);
+    countByTest.set(tid, (countByTest.get(tid) || 0) + 1);
+  }
+
+  const enriched = attempts.map((a) => {
+    const testObj =
+      typeof a.testId === 'object' && a.testId !== null
+        ? (a.testId as { _id?: { toString(): string }; maxAttempts?: number })
+        : null;
+    const tid = testObj?._id ? testObj._id.toString() : String(a.testId);
+    const maxAttempts = testObj?.maxAttempts ?? 1;
+    const attemptsUsed = countByTest.get(tid) || 1;
+    return {
+      ...a,
+      attemptSummary: {
+        maxAttempts,
+        attemptsUsed,
+        attemptsRemaining: Math.max(0, maxAttempts - attemptsUsed)
+      }
+    };
+  });
+
+  res.json({ success: true, data: enriched });
 }
 
 export async function getStudentAttempt(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -706,6 +778,11 @@ export async function getAttemptResult(req: AuthenticatedRequest, res: Response)
     }));
 
   const lb = await computeTestLeaderboard(test, req.user!.id);
+  const attemptsUsed = await TestAttempt.countDocuments({
+    testId: test._id,
+    studentId: req.user!.id
+  });
+  const maxAttempts = test.maxAttempts || 1;
 
   res.json({
     success: true,
@@ -714,11 +791,17 @@ export async function getAttemptResult(req: AuthenticatedRequest, res: Response)
       attempt: {
         _id: attempt._id,
         attemptCode: attempt.attemptCode,
+        attemptNumber: attempt.attemptNumber,
         startedAt: attempt.startedAt,
         submittedAt: attempt.submittedAt,
         durationUsedSeconds: attempt.durationUsedSeconds,
         violationCount: attempt.violationCount,
         result: attempt.result
+      },
+      attemptSummary: {
+        maxAttempts,
+        attemptsUsed,
+        attemptsRemaining: Math.max(0, maxAttempts - attemptsUsed)
       },
       test: sanitizeTestForStudent(test),
       revealSolutions,
@@ -804,17 +887,17 @@ export async function streamAttemptPdf(req: AuthenticatedRequest, res: Response)
     );
   }
 
-  if (!fs.existsSync(test.pdf.storagePath)) {
+  const streamed = await streamStoredFile(test.pdf, res, {
+    'Content-Type': 'application/pdf',
+    'Content-Disposition': 'inline; filename="exam-document.pdf"',
+    'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+    'Pragma': 'no-cache',
+    'X-Content-Type-Options': 'nosniff'
+  });
+
+  if (!streamed) {
     throw new AppError('Test PDF file is missing from storage.', 404, 'PDF_NOT_FOUND');
   }
-
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', 'inline; filename="exam-document.pdf"');
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-
-  fs.createReadStream(test.pdf.storagePath).pipe(res);
 }
 
 export async function streamStudentQuestionImage(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -832,13 +915,18 @@ export async function streamStudentQuestionImage(req: AuthenticatedRequest, res:
     testId: attempt.testId
   });
 
-  if (!q || !q.questionImage?.storagePath || !fs.existsSync(q.questionImage.storagePath)) {
+  if (!q || !q.questionImage) {
     throw new AppError('Question image not found.', 404, 'NOT_FOUND');
   }
 
-  res.setHeader('Content-Type', q.questionImage.mimeType || 'image/png');
-  res.setHeader('Cache-Control', 'private, max-age=300');
-  fs.createReadStream(q.questionImage.storagePath).pipe(res);
+  const streamed = await streamStoredFile(q.questionImage, res, {
+    'Content-Type': q.questionImage.mimeType || 'image/png',
+    'Cache-Control': 'private, max-age=300'
+  });
+
+  if (!streamed) {
+    throw new AppError('Question image not found.', 404, 'NOT_FOUND');
+  }
 }
 
 export async function getStudentProfile(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -1027,6 +1115,7 @@ function extractIncorrectQuestionsForAttempt(
     language?: 'en' | 'hi' | 'bilingual';
     correctAnswer?: string | null;
     acceptedAnswers?: string[];
+    explanation?: string;
   }>
 ) {
   const responseMap = new Map<string, string | null>();
@@ -1049,6 +1138,7 @@ function extractIncorrectQuestionsForAttempt(
     selectedOption: string;
     correctAnswer: string | null;
     acceptedAnswers: string[];
+    explanation: string;
   }> = [];
 
   for (const q of questions) {
@@ -1076,7 +1166,8 @@ function extractIncorrectQuestionsForAttempt(
       language: q.language || 'en',
       selectedOption,
       correctAnswer: q.correctAnswer || null,
-      acceptedAnswers: Array.from(accepted)
+      acceptedAnswers: Array.from(accepted),
+      explanation: q.explanation || ''
     });
   }
 

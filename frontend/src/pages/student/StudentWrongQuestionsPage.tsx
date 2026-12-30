@@ -5,10 +5,13 @@ import {
   ArrowLeft,
   Calendar,
   CheckCircle2,
+  ChevronLeft,
   ChevronRight,
+  Eye,
   ImageOff,
   RefreshCw,
   Search,
+  X,
   XCircle
 } from 'lucide-react';
 import { StudentLayout } from '../../components/layout/StudentLayout';
@@ -47,6 +50,7 @@ interface WrongQuestionItem {
   selectedOption: AnswerOption;
   correctAnswer: AnswerOption | null;
   acceptedAnswers: AnswerOption[];
+  explanation?: string;
 }
 
 interface AttemptWrongQuestionsResponse {
@@ -122,6 +126,7 @@ export function StudentWrongQuestionsPage() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
   const loadList = useCallback(async () => {
     setLoading(true);
@@ -291,9 +296,10 @@ export function StudentWrongQuestionsPage() {
             />
           ) : (
             <div className="space-y-4">
-              {wrongQuestions.map((q) => {
+              {wrongQuestions.map((q, idx) => {
                 const accepted = new Set<string>(q.acceptedAnswers || []);
                 if (q.correctAnswer) accepted.add(q.correctAnswer);
+                const isHindi = q.language === 'hi' || q.language === 'bilingual';
 
                 return (
                   <div
@@ -308,16 +314,28 @@ export function StudentWrongQuestionsPage() {
                         </span>
                         <Badge variant="neutral">{q.section}</Badge>
                       </div>
-                      <span className="font-mono text-xs font-medium text-red-600 dark:text-red-400">
-                        -{q.negativeMarks} Marks
-                      </span>
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-mono text-xs font-medium text-red-600 dark:text-red-400">
+                          -{q.negativeMarks} Marks
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setActiveIndex(idx)}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-brand-500/40 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 hover:bg-brand-100 dark:border-brand-500/40 dark:bg-brand-950/50 dark:text-brand-300 dark:hover:bg-brand-950"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          View Question
+                        </button>
+                      </div>
                     </div>
 
                     {/* Complete Original Question */}
                     <div className="rounded-lg border border-neutral-200 bg-neutral-50/70 p-3.5 sm:p-4 dark:border-neutral-800 dark:bg-neutral-950/60">
                       <p
                         lang={q.language === 'hi' ? 'hi' : undefined}
-                        className="font-sans text-sm leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words"
+                        className={`text-sm leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words ${
+                          isHindi ? 'font-devanagari' : 'font-sans'
+                        }`}
                       >
                         {normalizeDevanagariText(q.questionText)}
                       </p>
@@ -364,7 +382,9 @@ export function StudentWrongQuestionsPage() {
                               </span>
                               <span
                                 lang={q.language === 'hi' ? 'hi' : undefined}
-                                className="font-sans min-w-0 flex-1 pt-0.5 text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words"
+                                className={`min-w-0 flex-1 pt-0.5 text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words ${
+                                  isHindi ? 'font-devanagari' : 'font-sans'
+                                }`}
                               >
                                 {normalizeDevanagariText(q.options[opt]) || '—'}
                               </span>
@@ -393,11 +413,160 @@ export function StudentWrongQuestionsPage() {
                         </span>
                       </div>
                     </div>
+
+                    {q.explanation && (
+                      <div className="rounded-lg border border-brand-200 bg-brand-50/50 p-3 text-xs dark:border-brand-900/40 dark:bg-brand-950/30">
+                        <span className="font-semibold text-brand-700 dark:text-brand-300">
+                          Explanation:{' '}
+                        </span>
+                        <span className="whitespace-pre-line text-neutral-700 dark:text-neutral-200">
+                          {normalizeDevanagariText(q.explanation)}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
           )}
+
+          {/* Full Question Detail Modal */}
+          {activeIndex !== null && wrongQuestions[activeIndex] && (() => {
+            const q = wrongQuestions[activeIndex];
+            const accepted = new Set<string>(q.acceptedAnswers || []);
+            if (q.correctAnswer) accepted.add(q.correctAnswer);
+            const isHindi = q.language === 'hi' || q.language === 'bilingual';
+            return (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/75 sm:p-4"
+                onClick={() => setActiveIndex(null)}
+              >
+                <div
+                  className="flex h-[100dvh] w-full flex-col overflow-hidden bg-white dark:bg-neutral-900 sm:h-auto sm:max-h-[90vh] sm:max-w-3xl sm:rounded-xl sm:border sm:border-neutral-200 dark:sm:border-neutral-800"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between gap-2 border-b border-neutral-200 px-4 py-3 dark:border-neutral-800">
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-neutral-500">
+                        {detail.test.title} · {q.section}
+                      </p>
+                      <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                        Question {q.questionNumber} ({activeIndex + 1} of {wrongQuestions.length})
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveIndex(null)}
+                      aria-label="Close question modal"
+                      className="rounded-md p-1.5 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                    >
+                      <X className="h-5 w-5" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                    <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
+                      <p
+                        lang={q.language === 'hi' ? 'hi' : undefined}
+                        className={`text-sm sm:text-base leading-relaxed whitespace-pre-line break-words ${
+                          isHindi ? 'font-devanagari' : 'font-sans'
+                        }`}
+                      >
+                        {normalizeDevanagariText(q.questionText)}
+                      </p>
+                      {q.hasImage && (
+                        <QuestionDiagram
+                          src={`/api/student/attempts/${detail.attempt._id}/question-image/${q._id}`}
+                          alt={`Question ${q.questionNumber} diagram`}
+                        />
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => {
+                        const isCorrectOpt = accepted.has(opt);
+                        const isWrongSelected = q.selectedOption === opt && !isCorrectOpt;
+                        return (
+                          <div
+                            key={opt}
+                            className={`flex flex-wrap items-start justify-between gap-2 rounded-lg border p-3 text-sm ${
+                              isCorrectOpt
+                                ? 'border-emerald-500 bg-emerald-50/80 dark:border-emerald-600 dark:bg-emerald-950/40'
+                                : isWrongSelected
+                                ? 'border-red-500 bg-red-50/80 dark:border-red-600 dark:bg-red-950/40'
+                                : 'border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900'
+                            }`}
+                          >
+                            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                              <span
+                                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-xs font-bold ${
+                                  isCorrectOpt
+                                    ? 'bg-emerald-600 text-white'
+                                    : isWrongSelected
+                                    ? 'bg-red-600 text-white'
+                                    : 'bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300'
+                                }`}
+                              >
+                                {opt}
+                              </span>
+                              <span
+                                lang={q.language === 'hi' ? 'hi' : undefined}
+                                className={`min-w-0 flex-1 pt-0.5 whitespace-pre-line break-words ${
+                                  isHindi ? 'font-devanagari' : 'font-sans'
+                                }`}
+                              >
+                                {normalizeDevanagariText(q.options[opt]) || '—'}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {isWrongSelected && <Badge variant="red">Your Answer</Badge>}
+                              {isCorrectOpt && <Badge variant="green">Correct Answer</Badge>}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {q.explanation && (
+                      <div className="rounded-lg border border-brand-200 bg-brand-50/50 p-3.5 text-xs dark:border-brand-900/40 dark:bg-brand-950/30">
+                        <p className="font-semibold text-brand-700 dark:text-brand-300 mb-1">
+                          Explanation
+                        </p>
+                        <p className="whitespace-pre-line text-neutral-700 dark:text-neutral-200">
+                          {normalizeDevanagariText(q.explanation)}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 border-t border-neutral-200 bg-neutral-50 px-4 py-3 dark:border-neutral-800 dark:bg-neutral-950">
+                    <button
+                      type="button"
+                      disabled={activeIndex === 0}
+                      onClick={() => setActiveIndex((i) => (i !== null && i > 0 ? i - 1 : i))}
+                      className="inline-flex items-center gap-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-900"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activeIndex >= wrongQuestions.length - 1}
+                      onClick={() =>
+                        setActiveIndex((i) =>
+                          i !== null && i < wrongQuestions.length - 1 ? i + 1 : i
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-md bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-40"
+                    >
+                      Next
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </StudentLayout>
     );

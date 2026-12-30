@@ -109,7 +109,7 @@ export function AppShell({ title, navItems, children }: AppShellProps) {
   );
 
   return (
-    <div className="min-h-screen bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 flex">
+    <div className="min-h-[100dvh] bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 flex overflow-x-hidden">
       {/* Desktop Sidebar */}
       <aside className="hidden md:block w-60 shrink-0 sticky top-0 h-screen">{sidebarContent}</aside>
 

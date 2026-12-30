@@ -1,6 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { createWorker } from 'tesseract.js';
 import { AnswerOption, ExtractionStatus, QuestionType } from '../models/Question.js';
+import { detectCorruptedDevanagari, normalizeDevanagariText } from '../utils/unicode.js';
 
 export interface ExtractedQuestionCandidate {
   questionNumber: number;
@@ -214,13 +215,6 @@ function matchInlineAnswer(line: string): AnswerOption | null {
   return null;
 }
 
-function normalizeDevanagariText(text: string): string {
-  return text
-    .normalize('NFC')
-    .replace(/([\u0900-\u097F])[ \t]+([\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963]+)/g, '$1$2')
-    .replace(/(^|\s)\u093F\s*([\u0915-\u0939\u0958-\u095F])/g, '$1$2\u093F');
-}
-
 function groupItemsIntoLines(subset: PositionedItem[]): PageTextLine[] {
   const rowBuckets: Array<{ y: number; items: PositionedItem[] }> = [];
   for (const item of subset) {
@@ -265,28 +259,7 @@ function groupItemsIntoLines(subset: PositionedItem[]): PageTextLine[] {
     .filter((g) => Boolean(g.text));
 }
 
-export function detectCorruptedDevanagari(text: string): { corrupted: boolean; reasons: string[] } {
-  const reasons: string[] = [];
-  const normalized = text.normalize('NFC');
-
-  if (/\uFFFD/.test(normalized) || /[\uE000-\uF8FF]/.test(normalized)) {
-    reasons.push('BROKEN_UNICODE_GLYPHS');
-  }
-
-  // Isolated Devanagari combining matra or virama after whitespace or at start
-  if (/(?:^|\s)[\u093E-\u094F\u0901-\u0903]/.test(normalized)) {
-    reasons.push('MISPLACED_DEVANAGARI_MATRA');
-  }
-
-  // Legacy non-Unicode Hindi font (KrutiDev / Chanakya) heuristic
-  const devanagariCount = (normalized.match(/[\u0900-\u097F]/g) || []).length;
-  const legacyArtifacts = (normalized.match(/[~^`{}\[\]|\\]/g) || []).length;
-  if (devanagariCount === 0 && legacyArtifacts >= 4) {
-    reasons.push('LEGACY_FONT_ENCODING');
-  }
-
-  return { corrupted: reasons.length > 0, reasons };
-}
+export { detectCorruptedDevanagari };
 
 export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<ExtractionReport> {
   const loadingTask = pdfjsLib.getDocument({

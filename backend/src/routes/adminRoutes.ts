@@ -62,6 +62,15 @@ import {
   updateDailyTask,
   uploadTimetablePdf
 } from '../controllers/adminTimetableController.js';
+import {
+  createAdminCutoff,
+  deleteAdminCutoff,
+  listAdminCutoffs,
+  publishAdminCutoff,
+  replaceAdminCutoffPdf,
+  streamAdminCutoffPdf,
+  updateAdminCutoff
+} from '../controllers/cutoffController.js';
 
 const router = Router();
 
@@ -164,5 +173,14 @@ router.get('/timetables/:id/pdf', asyncHandler(streamAdminTimetablePdf));
 router.post('/timetables/:id/days/:dayNumber/tasks', asyncHandler(addDailyTask));
 router.put('/timetables/:id/days/:dayNumber/tasks/:taskId', asyncHandler(updateDailyTask));
 router.delete('/timetables/:id/days/:dayNumber/tasks/:taskId', asyncHandler(deleteDailyTask));
+
+// SSC GD Cutoff Documents Management
+router.get('/cutoffs', asyncHandler(listAdminCutoffs));
+router.post('/cutoffs', uploadPdf.single('pdf'), asyncHandler(createAdminCutoff));
+router.put('/cutoffs/:id', asyncHandler(updateAdminCutoff));
+router.put('/cutoffs/:id/pdf', uploadPdf.single('pdf'), asyncHandler(replaceAdminCutoffPdf));
+router.post('/cutoffs/:id/publish', asyncHandler(publishAdminCutoff));
+router.delete('/cutoffs/:id', asyncHandler(deleteAdminCutoff));
+router.get('/cutoffs/:id/pdf', asyncHandler(streamAdminCutoffPdf));
 
 export default router;

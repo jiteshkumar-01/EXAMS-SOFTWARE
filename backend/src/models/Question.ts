@@ -14,6 +14,7 @@ export interface IQuestion extends Document {
     originalName: string;
     storedName: string;
     storagePath: string;
+    gridFsId?: string;
     mimeType: string;
   };
   options: {
@@ -55,6 +56,7 @@ const questionSchema = new Schema<IQuestion>(
       originalName: String,
       storedName: String,
       storagePath: String,
+      gridFsId: String,
       mimeType: String
     },
     options: {

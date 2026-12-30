@@ -13,8 +13,10 @@ import { AdminLockedPage } from './pages/admin/AdminLockedPage';
 import { AdminLiveMonitorPage } from './pages/admin/AdminLiveMonitorPage';
 import { AdminStudentsPage } from './pages/admin/AdminStudentsPage';
 import { AdminTimetablesPage } from './pages/admin/AdminTimetablesPage';
+import { AdminCutoffsPage } from './pages/admin/AdminCutoffsPage';
 import { StudentDashboardPage } from './pages/student/StudentDashboardPage';
 import { StudentStudyPlannerPage } from './pages/student/StudentStudyPlannerPage';
+import { StudentCutoffsPage } from './pages/student/StudentCutoffsPage';
 import { StudentHistoryPage } from './pages/student/StudentHistoryPage';
 import { StudentProfilePage } from './pages/student/StudentProfilePage';
 import { StudentExamPage } from './pages/student/StudentExamPage';
@@ -106,6 +108,14 @@ export function App() {
                   </ProtectedRoute>
                 }
               />
+              <Route
+                path="/admin/cutoffs"
+                element={
+                  <ProtectedRoute role="admin">
+                    <AdminCutoffsPage />
+                  </ProtectedRoute>
+                }
+              />
 
               {/* Student Routes */}
               <Route
@@ -129,6 +139,14 @@ export function App() {
                 element={
                   <ProtectedRoute role="student">
                     <StudentStudyPlannerPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/student/cutoffs"
+                element={
+                  <ProtectedRoute role="student">
+                    <StudentCutoffsPage />
                   </ProtectedRoute>
                 }
               />

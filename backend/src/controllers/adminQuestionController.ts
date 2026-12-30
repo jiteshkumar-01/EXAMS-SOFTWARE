@@ -1,4 +1,3 @@
-import fs from 'fs';
 import { Response } from 'express';
 import { AuthenticatedRequest } from '../middleware/auth.js';
 import { AnswerOption, Question } from '../models/Question.js';
@@ -7,7 +6,12 @@ import { TestAttempt } from '../models/TestAttempt.js';
 import { AdminAuditLog } from '../models/AdminAuditLog.js';
 import { AppError } from '../utils/errors.js';
 import { generateCode } from '../utils/auth.js';
-import { saveQuestionImage } from '../services/pdfService.js';
+import { normalizeDevanagariText, validateQuestionUnicode } from '../utils/unicode.js';
+import {
+  readStoredPdfBuffer,
+  saveQuestionImage,
+  streamStoredFile
+} from '../services/pdfService.js';
 import {
   extractQuestionsFromPdfBuffer,
   parseAnswerKeyDetailed,
@@ -104,23 +108,34 @@ export async function addQuestion(req: AuthenticatedRequest, res: Response): Pro
   const count = await Question.countDocuments({ testId: test._id });
   const body = req.body;
 
+  const cleanText = normalizeDevanagariText(body.questionText || '');
+  const cleanOpts = {
+    A: normalizeDevanagariText(body.options?.A || ''),
+    B: normalizeDevanagariText(body.options?.B || ''),
+    C: normalizeDevanagariText(body.options?.C || ''),
+    D: normalizeDevanagariText(body.options?.D || '')
+  };
+  const cleanExplanation = normalizeDevanagariText(body.explanation || '');
+
+  for (const field of [cleanText, cleanOpts.A, cleanOpts.B, cleanOpts.C, cleanOpts.D, cleanExplanation]) {
+    const check = validateQuestionUnicode(field);
+    if (!check.valid) {
+      throw new AppError(check.reason || 'Invalid Unicode text in question.', 400, 'INVALID_UNICODE_TEXT');
+    }
+  }
+
   const q = await Question.create({
     testId: test._id,
     questionCode: generateCode('Q', 6),
     questionNumber: Number(body.questionNumber) || count + 1,
     section: (body.section || 'General').trim(),
-    questionText: (body.questionText || '').trim(),
-    options: {
-      A: body.options?.A || '',
-      B: body.options?.B || '',
-      C: body.options?.C || '',
-      D: body.options?.D || ''
-    },
+    questionText: cleanText,
+    options: cleanOpts,
     correctAnswer: body.correctAnswer || null,
     acceptedAnswers: body.correctAnswer ? [body.correctAnswer] : [],
     isBonus: Boolean(body.isBonus),
     isExcluded: Boolean(body.isExcluded),
-    explanation: body.explanation || '',
+    explanation: cleanExplanation,
     marks: body.marks !== undefined ? Number(body.marks) : test.examConfig.marksPerCorrect,
     negativeMarks:
       body.negativeMarks !== undefined ? Number(body.negativeMarks) : test.examConfig.negativeMarksPerWrong,
@@ -169,14 +184,28 @@ export async function updateQuestion(req: AuthenticatedRequest, res: Response): 
 
   if (body.questionNumber !== undefined) q.questionNumber = Number(body.questionNumber);
   if (body.section !== undefined) q.section = String(body.section).trim() || 'General';
-  if (body.questionText !== undefined) q.questionText = String(body.questionText).trim();
+  if (body.questionText !== undefined) {
+    const cleaned = normalizeDevanagariText(String(body.questionText));
+    const check = validateQuestionUnicode(cleaned);
+    if (!check.valid) {
+      throw new AppError(check.reason || 'Invalid Unicode text.', 400, 'INVALID_UNICODE_TEXT');
+    }
+    q.questionText = cleaned;
+  }
   if (body.options) {
-    q.options = {
-      A: body.options.A ?? q.options.A,
-      B: body.options.B ?? q.options.B,
-      C: body.options.C ?? q.options.C,
-      D: body.options.D ?? q.options.D
+    const nextOpts = {
+      A: body.options.A !== undefined ? normalizeDevanagariText(String(body.options.A)) : q.options.A,
+      B: body.options.B !== undefined ? normalizeDevanagariText(String(body.options.B)) : q.options.B,
+      C: body.options.C !== undefined ? normalizeDevanagariText(String(body.options.C)) : q.options.C,
+      D: body.options.D !== undefined ? normalizeDevanagariText(String(body.options.D)) : q.options.D
     };
+    for (const val of Object.values(nextOpts)) {
+      const check = validateQuestionUnicode(val);
+      if (!check.valid) {
+        throw new AppError(check.reason || 'Invalid Unicode text in option.', 400, 'INVALID_UNICODE_TEXT');
+      }
+    }
+    q.options = nextOpts;
   }
   if (body.correctAnswer !== undefined) {
     q.correctAnswer = ['A', 'B', 'C', 'D'].includes(body.correctAnswer) ? body.correctAnswer : null;
@@ -512,11 +541,10 @@ export async function reprocessTestPdf(req: AuthenticatedRequest, res: Response)
   if (!test) {
     throw new AppError('Mock test not found', 404, 'NOT_FOUND');
   }
-  if (!fs.existsSync(test.pdf.storagePath)) {
+  const buffer = await readStoredPdfBuffer(test.pdf);
+  if (!buffer) {
     throw new AppError('Original PDF file is missing from storage.', 404, 'PDF_NOT_FOUND');
   }
-
-  const buffer = await fs.promises.readFile(test.pdf.storagePath);
   const extraction = await extractQuestionsFromPdfBuffer(buffer);
   const existingQuestions = await Question.find({ testId: test._id }).lean();
 
@@ -608,11 +636,10 @@ export async function reextractSingleQuestion(req: AuthenticatedRequest, res: Re
   if (!q) {
     throw new AppError('Question not found', 404, 'NOT_FOUND');
   }
-  if (!fs.existsSync(test.pdf.storagePath)) {
+  const buffer = await readStoredPdfBuffer(test.pdf);
+  if (!buffer) {
     throw new AppError('Original PDF file is missing from storage.', 404, 'PDF_NOT_FOUND');
   }
-
-  const buffer = await fs.promises.readFile(test.pdf.storagePath);
   const extraction = await extractQuestionsFromPdfBuffer(buffer);
   const match = extraction.questions.find((c) => c.questionNumber === q.questionNumber);
   if (!match) {
@@ -638,20 +665,25 @@ export async function streamAdminOriginalPdf(req: AuthenticatedRequest, res: Res
   if (!test) {
     throw new AppError('Mock test not found', 404, 'NOT_FOUND');
   }
-  if (!fs.existsSync(test.pdf.storagePath)) {
+  const safeName = encodeURIComponent(test.pdf.originalName || 'test.pdf');
+  const streamed = await streamStoredFile(test.pdf, res, {
+    'Content-Type': 'application/pdf',
+    'Content-Disposition': `inline; filename*=UTF-8''${safeName}`
+  });
+  if (!streamed) {
     throw new AppError('Original PDF file not found', 404, 'PDF_NOT_FOUND');
   }
-
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="${test.pdf.originalName}"`);
-  fs.createReadStream(test.pdf.storagePath).pipe(res);
 }
 
 export async function streamAdminQuestionImage(req: AuthenticatedRequest, res: Response): Promise<void> {
   const q = await Question.findOne({ _id: req.params.questionId, testId: req.params.id });
-  if (!q || !q.questionImage?.storagePath || !fs.existsSync(q.questionImage.storagePath)) {
+  if (!q || !q.questionImage) {
     throw new AppError('Question image not found', 404, 'NOT_FOUND');
   }
-  res.setHeader('Content-Type', q.questionImage.mimeType || 'image/png');
-  fs.createReadStream(q.questionImage.storagePath).pipe(res);
+  const streamed = await streamStoredFile(q.questionImage, res, {
+    'Content-Type': q.questionImage.mimeType || 'image/png'
+  });
+  if (!streamed) {
+    throw new AppError('Question image not found', 404, 'NOT_FOUND');
+  }
 }

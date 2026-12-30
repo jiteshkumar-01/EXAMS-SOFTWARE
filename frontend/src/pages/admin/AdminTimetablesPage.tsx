@@ -13,6 +13,7 @@ import {
   X
 } from 'lucide-react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
+import { PdfViewerModal } from '../../components/ui/PdfViewerModal';
 import { Badge } from '../../components/ui/Badge';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
@@ -807,29 +808,14 @@ export function AdminTimetablesPage() {
       )}
 
       {/* PDF Preview Modal */}
-      {previewPdfId && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/70 p-4"
-          onClick={() => setPreviewPdfId(null)}
-        >
-          <div
-            className="flex h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-3 dark:border-neutral-800">
-              <span className="text-sm font-semibold">Study Plan PDF Preview</span>
-              <button onClick={() => setPreviewPdfId(null)}>
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <iframe
-              src={`/api/admin/timetables/${previewPdfId}/pdf`}
-              title="Study Plan PDF"
-              className="flex-1 w-full"
-            />
-          </div>
-        </div>
-      )}
+      {/* PDF Preview Modal */}
+      <PdfViewerModal
+        open={Boolean(previewPdfId)}
+        onClose={() => setPreviewPdfId(null)}
+        title="Study Plan PDF Preview"
+        pdfUrl={previewPdfId ? `/api/admin/timetables/${previewPdfId}/pdf` : ''}
+        downloadFileName="study-plan.pdf"
+      />
 
       {/* Delete Confirmation */}
       <ConfirmDialog

@@ -11,6 +11,12 @@
   }
 }
 
+.font-devanagari {
+  font-family: 'Noto Sans Devanagari', 'Inter', system-ui, sans-serif;
+  line-height: 1.7;
+  word-spacing: 0.03em;
+}
+
 /* Responsive Study Timetable Days Grid */
 .days-grid {
   display: grid;

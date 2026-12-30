@@ -118,16 +118,16 @@ export function StudentDashboardPage() {
                 viewing the secure exam PDF.
               </p>
             </div>
-            <div className="flex items-center gap-4 text-xs">
-              <div className="rounded-md border border-neutral-200 px-3 py-2 dark:border-neutral-800">
+            <div className="grid grid-cols-3 gap-2 sm:flex sm:items-center sm:gap-3 text-xs">
+              <div className="rounded-md border border-neutral-200 px-2.5 py-2 text-center sm:text-left sm:px-3 dark:border-neutral-800">
                 <span className="block text-[11px] text-neutral-500">Available</span>
                 <span className="text-base font-semibold">{tests.filter((t) => t.isAvailableNow).length}</span>
               </div>
-              <div className="rounded-md border border-neutral-200 px-3 py-2 dark:border-neutral-800">
+              <div className="rounded-md border border-neutral-200 px-2.5 py-2 text-center sm:text-left sm:px-3 dark:border-neutral-800">
                 <span className="block text-[11px] text-neutral-500">Completed</span>
                 <span className="text-base font-semibold text-emerald-600">{completedCount}</span>
               </div>
-              <div className="rounded-md border border-neutral-200 px-3 py-2 dark:border-neutral-800">
+              <div className="rounded-md border border-neutral-200 px-2.5 py-2 text-center sm:text-left sm:px-3 dark:border-neutral-800">
                 <span className="block text-[11px] text-neutral-500">Locked</span>
                 <span className="text-base font-semibold text-red-600">{lockedAttempts.length}</span>
               </div>
@@ -270,7 +270,11 @@ export function StudentDashboardPage() {
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             {filteredTests.map((test) => {
-              const exhausted = (test.attemptsUsed || 0) >= test.maxAttempts && !test.activeAttempt;
+              const maxAttempts = test.maxAttempts || 1;
+              const attemptsUsed = test.attemptsUsed ?? 0;
+              const attemptsRemaining =
+                test.attemptsRemaining ?? Math.max(0, maxAttempts - attemptsUsed);
+              const exhausted = attemptsUsed >= maxAttempts && !test.activeAttempt;
               const isLocked = test.activeAttempt?.status === 'locked';
               const isInProgress = test.activeAttempt?.status === 'in_progress';
 
@@ -279,15 +283,17 @@ export function StudentDashboardPage() {
                   key={test._id}
                   className="flex flex-col justify-between rounded-lg border border-neutral-200 bg-white p-5 shadow-2xs dark:border-neutral-800 dark:bg-neutral-900"
                 >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <span className="rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="max-w-[65%] truncate rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
                         {test.subject}
                       </span>
                       {isLocked ? (
                         <Badge variant="red">Locked</Badge>
                       ) : isInProgress ? (
                         <Badge variant="orange">In Progress</Badge>
+                      ) : exhausted ? (
+                        <Badge variant="neutral">Limit Reached</Badge>
                       ) : test.isUpcoming ? (
                         <Badge variant="amber">Upcoming</Badge>
                       ) : test.isExpired ? (
@@ -297,7 +303,7 @@ export function StudentDashboardPage() {
                       )}
                     </div>
 
-                    <h3 className="mt-3 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                    <h3 className="mt-3 line-clamp-2 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
                       {test.title}
                     </h3>
                     {test.description && (
@@ -308,19 +314,49 @@ export function StudentDashboardPage() {
 
                     <div className="mt-4 grid grid-cols-2 gap-2 border-t border-neutral-100 pt-3 text-xs text-neutral-600 dark:border-neutral-800 dark:text-neutral-400">
                       <span className="flex items-center gap-1.5">
-                        <FileText className="h-3.5 w-3.5 text-neutral-400" />
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
                         {test.pdf.pageCount} pages
                       </span>
                       <span className="flex items-center gap-1.5">
-                        <Clock className="h-3.5 w-3.5 text-neutral-400" />
+                        <Clock className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
                         {test.durationMinutes} min
                       </span>
                       <span className="col-span-2 flex items-center gap-1.5 text-[11px]">
-                        <Calendar className="h-3.5 w-3.5 text-neutral-400" />
-                        {test.availableFrom
-                          ? `From ${formatDateTime(test.availableFrom)}`
-                          : 'Available anytime'}
+                        <Calendar className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                        <span className="truncate">
+                          {test.availableFrom
+                            ? `From ${formatDateTime(test.availableFrom)}`
+                            : 'Available anytime'}
+                        </span>
                       </span>
+                    </div>
+
+                    {/* Attempt Tracking Summary */}
+                    <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-md border border-neutral-100 bg-neutral-50 p-2 text-center text-[11px] dark:border-neutral-800 dark:bg-neutral-950">
+                      <div>
+                        <span className="block text-[10px] text-neutral-500">Max Attempts</span>
+                        <span className="font-mono font-semibold text-neutral-900 dark:text-neutral-100">
+                          {maxAttempts}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-neutral-500">Used</span>
+                        <span className="font-mono font-semibold text-neutral-900 dark:text-neutral-100">
+                          {attemptsUsed}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-neutral-500">Remaining</span>
+                        <span
+                          className={`font-mono font-semibold ${
+                            attemptsRemaining > 0
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {attemptsRemaining}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -328,7 +364,7 @@ export function StudentDashboardPage() {
                     {isLocked ? (
                       <button
                         onClick={() => navigate(`/student/exam/${test.activeAttempt!._id}`)}
-                        className="w-full rounded-md border border-red-200 bg-red-50 py-2 text-xs font-medium text-red-700 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+                        className="w-full rounded-md border border-red-200 bg-red-50 py-2.5 text-xs font-medium text-red-700 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
                       >
                         <Lock className="inline h-3.5 w-3.5 mr-1.5" />
                         View Lock Status
@@ -336,7 +372,7 @@ export function StudentDashboardPage() {
                     ) : isInProgress ? (
                       <button
                         onClick={() => handleStartOrResume(test)}
-                        className="w-full rounded-md bg-brand-600 py-2 text-xs font-medium text-white hover:bg-brand-700"
+                        className="w-full rounded-md bg-brand-600 py-2.5 text-xs font-medium text-white hover:bg-brand-700"
                       >
                         Continue ({formatCountdown(test.activeAttempt!.remainingSeconds)} left)
                       </button>
@@ -344,15 +380,17 @@ export function StudentDashboardPage() {
                       <button
                         disabled={!test.isAvailableNow || exhausted || startingId === test._id}
                         onClick={() => handleStartOrResume(test)}
-                        className="w-full rounded-md bg-neutral-900 py-2 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-40 dark:bg-brand-600 dark:hover:bg-brand-700"
+                        className="w-full rounded-md bg-neutral-900 py-2.5 px-3 text-xs font-medium text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-brand-600 dark:hover:bg-brand-700"
                       >
                         <Play className="inline h-3.5 w-3.5 mr-1.5" />
                         {startingId === test._id
                           ? 'Starting...'
                           : exhausted
-                          ? 'Max Attempts Used'
+                          ? 'Maximum Attempts Reached'
                           : test.isUpcoming
                           ? 'Not Yet Open'
+                          : attemptsUsed > 0 && attemptsRemaining > 0
+                          ? `Start Mock Test (${attemptsRemaining} Attempt${attemptsRemaining > 1 ? 's' : ''} Remaining)`
                           : 'Start Mock Test'}
                       </button>
                     )}

@@ -12,6 +12,7 @@ import {
   Play,
   X
 } from 'lucide-react';
+import { PdfViewerModal } from '../../components/ui/PdfViewerModal';
 import { StudentLayout } from '../../components/layout/StudentLayout';
 import { Badge } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
@@ -554,33 +555,13 @@ export function StudentStudyPlannerPage() {
       </div>
 
       {/* Private PDF Viewer Modal */}
-      {pdfOpen && timetable.hasPdf && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/75 p-4"
-          onClick={() => setPdfOpen(false)}
-        >
-          <div
-            className="flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-3 dark:border-neutral-800">
-              <span className="text-sm font-semibold">{timetable.title} — PDF Study Plan</span>
-              <button
-                type="button"
-                onClick={() => setPdfOpen(false)}
-                className="rounded-md p-1 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <iframe
-              src={`/api/student/timetables/${timetable._id}/pdf`}
-              title="Study Plan PDF"
-              className="flex-1 w-full"
-            />
-          </div>
-        </div>
-      )}
+      <PdfViewerModal
+        open={pdfOpen && Boolean(timetable.hasPdf)}
+        onClose={() => setPdfOpen(false)}
+        title={`${timetable.title} — Study Plan PDF`}
+        pdfUrl={`/api/student/timetables/${timetable._id}/pdf`}
+        downloadFileName={timetable.pdf?.originalName || `${timetable.title}.pdf`}
+      />
     </StudentLayout>
   );
 }

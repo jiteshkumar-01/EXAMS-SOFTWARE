@@ -31,6 +31,7 @@ export interface IStudyTimetable extends Document {
     originalName: string;
     storedName: string;
     storagePath: string;
+    gridFsId?: string;
     mimeType: string;
     sizeBytes: number;
     pageCount: number;
@@ -78,6 +79,7 @@ const studyTimetableSchema = new Schema<IStudyTimetable>(
       originalName: String,
       storedName: String,
       storagePath: String,
+      gridFsId: String,
       mimeType: String,
       sizeBytes: Number,
       pageCount: Number

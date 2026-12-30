@@ -572,31 +572,40 @@ export function StudentExamPage() {
       onCopy={(e) => e.preventDefault()}
       onCut={(e) => e.preventDefault()}
       onPaste={(e) => e.preventDefault()}
-      className="exam-protected no-print min-h-screen flex flex-col bg-neutral-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
+      className="exam-protected no-print min-h-[100dvh] flex flex-col bg-neutral-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
     >
       {/* STICKY TOP EXAM HEADER */}
       <header className="sticky top-0 z-30 border-b border-neutral-200 bg-white shadow-2xs dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4 sm:py-2.5">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-brand-600 text-white">
               <ShieldCheck className="h-4 w-4" />
             </div>
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-semibold">{test.title}</h1>
-              <p className="text-[11px] text-neutral-500">
+              <h1 className="truncate text-xs sm:text-sm font-semibold">{test.title}</h1>
+              <p className="truncate text-[10px] sm:text-[11px] text-neutral-500">
                 {test.subject} · <span className="font-mono">{attempt.attemptCode}</span>
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setMobilePaletteOpen((v) => !v)}
-              className="lg:hidden inline-flex items-center gap-1 rounded border border-neutral-200 px-2.5 py-1 text-xs font-medium dark:border-neutral-700"
+              className="lg:hidden inline-flex items-center gap-1 rounded border border-neutral-200 px-2 py-1.5 text-xs font-medium dark:border-neutral-700"
             >
               <LayoutGrid className="h-3.5 w-3.5" />
-              Palette
+              <span className="hidden xs:inline">Palette</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubmitOpen(true)}
+              className="lg:hidden inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              <Send className="h-3.5 w-3.5" />
+              Submit
             </button>
 
             <button
@@ -604,20 +613,20 @@ export function StudentExamPage() {
               onClick={() =>
                 isFullscreen ? document.exitFullscreen().catch(() => {}) : enterFullscreen()
               }
-              className="rounded border border-neutral-200 p-1.5 text-neutral-600 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300"
+              className="hidden sm:inline-flex rounded border border-neutral-200 p-1.5 text-neutral-600 hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300"
               title="Toggle Fullscreen"
             >
               {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
             </button>
 
             <div
-              className={`flex items-center gap-1.5 rounded-md border px-3 py-1 font-mono text-sm font-semibold ${
+              className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs sm:text-sm font-semibold ${
                 displaySeconds < 300
                   ? 'border-red-300 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300'
                   : 'border-neutral-200 bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800'
               }`}
             >
-              <Clock className="h-3.5 w-3.5 text-brand-600" />
+              <Clock className="h-3.5 w-3.5 text-brand-600 shrink-0" />
               {formatCountdown(displaySeconds)}
             </div>
           </div>
@@ -692,20 +701,24 @@ export function StudentExamPage() {
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
+              <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
                 <div
                   lang={currentQuestion.language === 'hi' ? 'hi' : undefined}
-                  className="font-sans text-base leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line"
+                  className={`text-sm sm:text-base leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words ${
+                    currentQuestion.language === 'hi' || currentQuestion.language === 'bilingual'
+                      ? 'font-devanagari'
+                      : 'font-sans'
+                  }`}
                 >
                   {normalizeDevanagariText(currentQuestion.questionText)}
                 </div>
 
                 {currentQuestion.hasImage && (
-                  <div className="rounded-md border border-neutral-200 bg-neutral-50 p-3 inline-block dark:border-neutral-800 dark:bg-neutral-950">
+                  <div className="rounded-md border border-neutral-200 bg-neutral-50 p-3 inline-block max-w-full dark:border-neutral-800 dark:bg-neutral-950">
                     <img
                       src={`/api/student/attempts/${attemptId}/question-image/${currentQuestion._id}`}
                       alt={`Diagram for Question ${currentQuestion.questionNumber}`}
-                      className="max-h-72 object-contain"
+                      className="max-h-72 max-w-full object-contain"
                     />
                   </div>
                 )}
@@ -713,12 +726,14 @@ export function StudentExamPage() {
                 <div className="space-y-2.5 max-w-2xl">
                   {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => {
                     const isSelected = selectedOption === opt;
+                    const isHi =
+                      currentQuestion.language === 'hi' || currentQuestion.language === 'bilingual';
                     return (
                       <button
                         key={opt}
                         type="button"
                         onClick={() => setSelectedOption(opt)}
-                        className={`w-full flex items-start gap-3 rounded-lg border p-3.5 text-left text-sm transition-colors ${
+                        className={`w-full min-h-[48px] flex items-start gap-3 rounded-lg border p-3.5 text-left text-sm transition-colors ${
                           isSelected
                             ? 'border-brand-600 bg-brand-50/70 text-neutral-900 dark:border-brand-500 dark:bg-brand-950/40 dark:text-neutral-100'
                             : 'border-neutral-200 bg-white hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:bg-neutral-800/60'
@@ -735,7 +750,9 @@ export function StudentExamPage() {
                         </span>
                         <span
                           lang={currentQuestion.language === 'hi' ? 'hi' : undefined}
-                          className="font-sans flex-1 leading-relaxed"
+                          className={`flex-1 leading-relaxed break-words ${
+                            isHi ? 'font-devanagari' : 'font-sans'
+                          }`}
                         >
                           {normalizeDevanagariText(currentQuestion.options[opt])}
                         </span>
@@ -775,32 +792,32 @@ export function StudentExamPage() {
               </div>
 
               {/* Bottom Action Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-200 bg-neutral-50 px-5 py-3 dark:border-neutral-800 dark:bg-neutral-950">
-                <div className="flex items-center gap-2">
+              <div className="sticky bottom-0 z-20 flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-t border-neutral-200 bg-neutral-50 px-3 py-2.5 sm:px-5 sm:py-3 dark:border-neutral-800 dark:bg-neutral-950">
+                <div className="grid grid-cols-2 sm:flex items-center gap-2">
                   <button
                     type="button"
                     onClick={handleMarkForReviewAndNext}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-purple-300 bg-purple-50 px-3 py-1.5 text-xs font-medium text-purple-700 hover:bg-purple-100 dark:border-purple-800 dark:bg-purple-950/50 dark:text-purple-300"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-purple-300 bg-purple-50 px-2.5 py-2 sm:py-1.5 text-xs font-medium text-purple-700 hover:bg-purple-100 dark:border-purple-800 dark:bg-purple-950/50 dark:text-purple-300"
                   >
-                    <Bookmark className="h-3.5 w-3.5" />
-                    Mark for Review &amp; Next
+                    <Bookmark className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">Review &amp; Next</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleClearResponse}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-md border border-neutral-300 bg-white px-2.5 py-2 sm:py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
                   >
-                    <Eraser className="h-3.5 w-3.5" />
-                    Clear Response
+                    <Eraser className="h-3.5 w-3.5 shrink-0" />
+                    <span>Clear</span>
                   </button>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="grid grid-cols-2 sm:flex items-center gap-2">
                   <button
                     type="button"
                     disabled={localIndex === 0}
                     onClick={() => handleJumpInSection(localIndex - 1)}
-                    className="inline-flex items-center gap-1 rounded-md border border-neutral-300 bg-white px-3 py-1.5 text-xs font-medium disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-800"
+                    className="inline-flex items-center justify-center gap-1 rounded-md border border-neutral-300 bg-white px-3 py-2 sm:py-1.5 text-xs font-medium disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-800"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                     Previous
@@ -808,7 +825,7 @@ export function StudentExamPage() {
                   <button
                     type="button"
                     onClick={handleSaveAndNext}
-                    className="inline-flex items-center gap-1 rounded-md bg-brand-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+                    className="inline-flex items-center justify-center gap-1 rounded-md bg-brand-600 px-4 py-2 sm:py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
                   >
                     Save &amp; Next
                     <ChevronRight className="h-3.5 w-3.5" />
@@ -823,21 +840,39 @@ export function StudentExamPage() {
           )}
         </div>
 
-        {/* RIGHT: SECTION-ONLY QUESTION PALETTE */}
+        {/* RIGHT: SECTION-ONLY QUESTION PALETTE (Slide-over drawer on mobile, sticky sidebar on desktop) */}
+        {mobilePaletteOpen && (
+          <div
+            className="fixed inset-0 z-40 bg-neutral-950/60 lg:hidden"
+            onClick={() => setMobilePaletteOpen(false)}
+          />
+        )}
         <aside
           className={`${
-            mobilePaletteOpen ? 'flex' : 'hidden lg:flex'
-          } w-full lg:w-80 shrink-0 m-2 sm:m-3 lg:ml-0 lg:sticky lg:top-[108px] lg:max-h-[calc(100vh-132px)] rounded-lg border border-neutral-200 bg-white p-4 flex-col justify-between gap-4 dark:border-neutral-800 dark:bg-neutral-900`}
+            mobilePaletteOpen
+              ? 'fixed inset-y-0 right-0 z-50 flex w-80 max-w-[88vw] shadow-xl'
+              : 'hidden lg:flex lg:w-80 lg:m-3 lg:ml-0 lg:sticky lg:top-[108px] lg:max-h-[calc(100vh-132px)]'
+          } shrink-0 rounded-none lg:rounded-lg border-l lg:border border-neutral-200 bg-white p-4 flex-col justify-between gap-4 dark:border-neutral-800 dark:bg-neutral-900`}
         >
           <div className="flex flex-col min-h-0 flex-1 space-y-4">
-            <div className="border-b border-neutral-200 pb-3 dark:border-neutral-800 shrink-0">
-              <p className="text-xs font-semibold uppercase tracking-wider text-brand-600">
-                {activeSection}
-              </p>
-              <p className="text-[11px] text-neutral-500 mt-0.5">
-                {sectionStats.total} Questions · Answered: {sectionStats.answered} · Review:{' '}
-                {sectionStats.marked}
-              </p>
+            <div className="flex items-start justify-between border-b border-neutral-200 pb-3 dark:border-neutral-800 shrink-0">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-brand-600">
+                  {activeSection}
+                </p>
+                <p className="text-[11px] text-neutral-500 mt-0.5">
+                  {sectionStats.total} Questions · Answered: {sectionStats.answered} · Review:{' '}
+                  {sectionStats.marked}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobilePaletteOpen(false)}
+                className="lg:hidden rounded p-1 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                aria-label="Close palette"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
             {/* 5-State Legend */}

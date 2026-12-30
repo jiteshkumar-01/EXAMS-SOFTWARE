@@ -291,11 +291,12 @@ export async function replaceTestPdf(req: AuthenticatedRequest, res: Response): 
   );
 
   const oldPath = test.pdf.storagePath;
+  const oldGridFsId = test.pdf.gridFsId;
   test.pdf = newPdfInfo;
   test.updatedBy = req.user!.id as unknown as typeof test.updatedBy;
   await test.save();
 
-  await deleteStoredPdf(oldPath);
+  await deleteStoredPdf(oldPath, oldGridFsId);
 
   await AdminAuditLog.create({
     adminId: req.user!.id,
@@ -412,7 +413,7 @@ export async function duplicateTest(req: AuthenticatedRequest, res: Response): P
     throw new AppError('Mock test not found', 404, 'NOT_FOUND');
   }
 
-  const copied = await copyStoredPdf(source.pdf.storagePath);
+  const copied = await copyStoredPdf(source.pdf.storagePath, source.pdf.gridFsId);
 
   const duplicate = await Test.create({
     testCode: generateCode('MT', 6),
@@ -427,7 +428,8 @@ export async function duplicateTest(req: AuthenticatedRequest, res: Response): P
     pdf: {
       ...source.pdf,
       storedName: copied.storedName,
-      storagePath: copied.storagePath
+      storagePath: copied.storagePath,
+      gridFsId: copied.gridFsId
     },
     examConfig: source.examConfig,
     extractionSummary: source.extractionSummary,
@@ -477,9 +479,10 @@ export async function deleteTest(req: AuthenticatedRequest, res: Response): Prom
   }
 
   const storagePath = test.pdf.storagePath;
+  const gridFsId = test.pdf.gridFsId;
   await Question.deleteMany({ testId: test._id });
   await test.deleteOne();
-  await deleteStoredPdf(storagePath);
+  await deleteStoredPdf(storagePath, gridFsId);
 
   await AdminAuditLog.create({
     adminId: req.user!.id,
