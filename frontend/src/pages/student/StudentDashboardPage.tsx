@@ -41,7 +41,9 @@ export function StudentDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('all');
+  const [currentPage, setCurrentPage] = useState(1);
   const [startingId, setStartingId] = useState<string | null>(null);
+  const TESTS_PER_PAGE = 6;
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -94,6 +96,17 @@ export function StudentDashboardPage() {
       return true;
     });
   }, [tests, subjectFilter, search]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, subjectFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTests.length / TESTS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedTests = useMemo(() => {
+    const start = (safePage - 1) * TESTS_PER_PAGE;
+    return filteredTests.slice(start, start + TESTS_PER_PAGE);
+  }, [filteredTests, safePage]);
 
   const activeAttempts = attempts.filter((a) => a.status === 'in_progress');
   const lockedAttempts = attempts.filter((a) => a.status === 'locked');
@@ -268,8 +281,9 @@ export function StudentDashboardPage() {
             description="Check back later when an administrator publishes new mock tests."
           />
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {filteredTests.map((test) => {
+          <>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {paginatedTests.map((test) => {
               const maxAttempts = test.maxAttempts || 1;
               const attemptsUsed = test.attemptsUsed ?? 0;
               const attemptsRemaining =
@@ -398,7 +412,43 @@ export function StudentDashboardPage() {
                 </div>
               );
             })}
-          </div>
+            </div>
+
+            {/* Pagination Controls */}
+            {filteredTests.length > TESTS_PER_PAGE && (
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white px-4 py-3 text-xs dark:border-neutral-800 dark:bg-neutral-900">
+                <span className="text-neutral-500 dark:text-neutral-400">
+                  Showing {(safePage - 1) * TESTS_PER_PAGE + 1}–
+                  {Math.min(safePage * TESTS_PER_PAGE, filteredTests.length)} of{' '}
+                  <strong className="text-neutral-900 dark:text-neutral-100">
+                    {filteredTests.length}
+                  </strong>{' '}
+                  mock tests
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                  >
+                    Previous
+                  </button>
+                  <span className="px-2 font-mono font-semibold text-neutral-800 dark:text-neutral-200">
+                    Page {safePage} of {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
     </StudentLayout>

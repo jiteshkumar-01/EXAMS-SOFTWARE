@@ -310,13 +310,31 @@ export interface StudentTimetableSummary extends StudyTimetable {
   isExpired: boolean;
 }
 
+export interface CutoffRow {
+  category: string;
+  values: Record<string, string>;
+}
+
+export interface CutoffTable {
+  tableTitle: string;
+  years: string[];
+  rows: CutoffRow[];
+}
+
 export interface CutoffDocument {
   _id: string;
+  examName: string;
   title: string;
+  cutoffType: string;
+  yearRange?: string;
   examYear: number;
   category: string;
   description?: string;
   sourceInfo?: string;
+  extractedTables: CutoffTable[];
+  extractionStatus: 'verified' | 'needs_review' | 'manual';
+  verifiedByAdmin: boolean;
+  isScannedOrSparse?: boolean;
   isPublished: boolean;
   createdAt: string;
   updatedAt: string;

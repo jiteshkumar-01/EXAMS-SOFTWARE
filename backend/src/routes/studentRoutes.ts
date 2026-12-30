@@ -30,6 +30,7 @@ import {
   updateStudentTaskProgress
 } from '../controllers/studentTimetableController.js';
 import {
+  getPublishedCutoffById,
   listPublishedCutoffs,
   streamStudentCutoffPdf
 } from '../controllers/cutoffController.js';
@@ -66,8 +67,9 @@ router.get('/timetables/:id/progress', asyncHandler(getStudentTimetableProgress)
 router.post('/timetables/:id/progress', asyncHandler(updateStudentTaskProgress));
 router.get('/timetables/:id/pdf', asyncHandler(streamStudentTimetablePdf));
 
-// SSC GD Cutoffs (Published Documents)
+// Competitive Exam Cutoffs (Published Documents & Comparison Tables)
 router.get('/cutoffs', asyncHandler(listPublishedCutoffs));
+router.get('/cutoffs/:id', asyncHandler(getPublishedCutoffById));
 router.get('/cutoffs/:id/pdf', asyncHandler(streamStudentCutoffPdf));
 
 export default router;

@@ -69,7 +69,8 @@ import {
   publishAdminCutoff,
   replaceAdminCutoffPdf,
   streamAdminCutoffPdf,
-  updateAdminCutoff
+  updateAdminCutoff,
+  updateAdminCutoffTables
 } from '../controllers/cutoffController.js';
 
 const router = Router();
@@ -178,6 +179,7 @@ router.delete('/timetables/:id/days/:dayNumber/tasks/:taskId', asyncHandler(dele
 router.get('/cutoffs', asyncHandler(listAdminCutoffs));
 router.post('/cutoffs', uploadPdf.single('pdf'), asyncHandler(createAdminCutoff));
 router.put('/cutoffs/:id', asyncHandler(updateAdminCutoff));
+router.put('/cutoffs/:id/table', asyncHandler(updateAdminCutoffTables));
 router.put('/cutoffs/:id/pdf', uploadPdf.single('pdf'), asyncHandler(replaceAdminCutoffPdf));
 router.post('/cutoffs/:id/publish', asyncHandler(publishAdminCutoff));
 router.delete('/cutoffs/:id', asyncHandler(deleteAdminCutoff));

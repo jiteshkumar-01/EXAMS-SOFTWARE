@@ -30,6 +30,27 @@ async function createSamplePdfBuffer(title = 'Sample PDF'): Promise<Buffer> {
   return Buffer.from(await doc.save());
 }
 
+async function createConsolidatedCutoffPdfBuffer(): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  doc.setTitle('SSC GD Last 5 Years All India Final Cutoff');
+  const page = doc.addPage([595, 842]);
+  const cols = [50, 160, 240, 320, 400, 480];
+  const header = ['Category', '2022', '2023', '2024', '2025', '2026'];
+  header.forEach((h, i) => page.drawText(h, { x: cols[i], y: 760, size: 11 }));
+
+  const data = [
+    ['UR', '135.20', '138.45', '141.10', '143.75', 'N/A'],
+    ['OBC', '131.50', '134.80', '137.40', '140.10', 'N/A'],
+    ['SC', '121.00', '124.25', '126.90', '129.50', 'N/A'],
+    ['ST', '115.40', '118.10', '120.80', '123.30', 'N/A']
+  ];
+  data.forEach((row, rIdx) => {
+    const y = 735 - rIdx * 24;
+    row.forEach((cell, cIdx) => page.drawText(cell, { x: cols[cIdx], y, size: 11 }));
+  });
+  return Buffer.from(await doc.save());
+}
+
 describe('MockTest Pro Comprehensive Suite: Attempts, GridFS PDFs, Hindi UTF-8 & SSC GD Cutoffs', () => {
   const app = createApp();
   let adminToken = '';
@@ -221,30 +242,38 @@ describe('MockTest Pro Comprehensive Suite: Attempts, GridFS PDFs, Hindi UTF-8 &
     expect(invalid.valid).toBe(false);
   });
 
-  it('4. SSC GD Cutoffs workflow: Admin upload/publish/replace/delete & Student view/RBAC', async () => {
-    const pdfBuf = await createSamplePdfBuffer('SSC GD 2025 State-wise Cutoff');
+  it('4. Multi-exam Consolidated Cutoff workflow: 5-year PDF extraction, verification, publish, student table & GridFS', async () => {
+    const pdfBuf = await createConsolidatedCutoffPdfBuffer();
 
     // Student cannot access admin cutoff upload
     const forbidden = await request(app)
       .post('/api/admin/cutoffs')
       .set('Authorization', `Bearer ${studentToken}`)
+      .field('examName', 'SSC GD')
       .field('title', 'Unauthorized')
-      .field('examYear', '2025')
-      .field('category', 'State-wise Cutoff')
       .attach('pdf', pdfBuf, 'unauth.pdf');
     expect(forbidden.status).toBe(403);
 
-    // Admin uploads unpublished 2025 cutoff
+    // Admin uploads ONE consolidated 5-year SSC GD cutoff PDF
     const upRes = await request(app)
       .post('/api/admin/cutoffs')
       .set('Authorization', `Bearer ${adminToken}`)
-      .field('title', 'SSC GD 2025 State-wise Cutoff PDF')
-      .field('examYear', '2025')
-      .field('category', 'State-wise Cutoff')
+      .field('examName', 'SSC GD')
+      .field('title', 'SSC GD Last 5 Years All India Final Cutoff')
+      .field('cutoffType', 'All India Final Cutoff')
+      .field('description', 'Complete category-wise final cutoff comparison from 2022 to 2026.')
       .field('isPublished', 'false')
-      .attach('pdf', pdfBuf, 'ssc-gd-2025-cutoff.pdf');
+      .attach('pdf', pdfBuf, 'ssc-gd-last-5-years.pdf');
     expect(upRes.status).toBe(201);
     cutoffId = upRes.body.data._id;
+    expect(upRes.body.data.examName).toBe('SSC GD');
+    expect(upRes.body.data.extractedTables.length).toBeGreaterThanOrEqual(1);
+    const tbl = upRes.body.data.extractedTables[0];
+    expect(tbl.years).toEqual(['2022', '2023', '2024', '2025', '2026']);
+    const urRow = tbl.rows.find((r: { category: string }) => r.category === 'UR');
+    expect(urRow?.values['2022']).toBe('135.20');
+    expect(urRow?.values['2025']).toBe('143.75');
+    expect(urRow?.values['2026']).toBe('N/A');
 
     // Student does NOT see unpublished cutoff
     const sListUnpub = await request(app)
@@ -253,12 +282,18 @@ describe('MockTest Pro Comprehensive Suite: Attempts, GridFS PDFs, Hindi UTF-8 &
     expect(sListUnpub.status).toBe(200);
     expect(sListUnpub.body.data.some((d: { _id: string }) => d._id === cutoffId)).toBe(false);
 
-    // Admin publishes cutoff
-    const pubRes = await request(app)
-      .post(`/api/admin/cutoffs/${cutoffId}/publish`)
+    // Admin verifies table and publishes
+    const verifyRes = await request(app)
+      .put(`/api/admin/cutoffs/${cutoffId}/table`)
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ isPublished: true });
-    expect(pubRes.status).toBe(200);
+      .send({
+        extractedTables: upRes.body.data.extractedTables,
+        verify: true,
+        isPublished: true
+      });
+    expect(verifyRes.status).toBe(200);
+    expect(verifyRes.body.data.verifiedByAdmin).toBe(true);
+    expect(verifyRes.body.data.isPublished).toBe(true);
 
     // Simulate ephemeral disk wipe
     const doc = await CutoffDocument.findById(cutoffId).lean();
@@ -266,11 +301,17 @@ describe('MockTest Pro Comprehensive Suite: Attempts, GridFS PDFs, Hindi UTF-8 &
       await fs.unlink(doc.pdf.storagePath);
     }
 
-    // Student sees published cutoff and streams PDF from GridFS
+    // Student sees published cutoff and fetches comparison table + original PDF from GridFS
     const sListPub = await request(app)
       .get('/api/student/cutoffs')
       .set('Authorization', `Bearer ${studentToken}`);
     expect(sListPub.body.data.some((d: { _id: string }) => d._id === cutoffId)).toBe(true);
+
+    const detailRes = await request(app)
+      .get(`/api/student/cutoffs/${cutoffId}`)
+      .set('Authorization', `Bearer ${studentToken}`);
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.data.extractedTables[0].rows.length).toBe(4);
 
     const pdfStream = await request(app)
       .get(`/api/student/cutoffs/${cutoffId}/pdf`)

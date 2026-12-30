@@ -1,32 +1,33 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Award,
   Calendar,
+  ChevronRight,
   Download,
   Eye,
   FileText,
-  FolderOpen,
   Search
 } from 'lucide-react';
 import { StudentLayout } from '../../components/layout/StudentLayout';
 import { Badge } from '../../components/ui/Badge';
+import { EmptyState } from '../../components/ui/EmptyState';
 import { PdfViewerModal } from '../../components/ui/PdfViewerModal';
 import { CardSkeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../contexts/ToastContext';
 import { api, ApiError } from '../../services/api';
 import { CutoffDocument } from '../../types';
-import { formatBytes, formatDate } from '../../utils/format';
-
-const DEFAULT_YEARS = [2026, 2025, 2024, 2023, 2022];
+import { formatDate } from '../../utils/format';
 
 export function StudentCutoffsPage() {
   const { toast } = useToast();
   const [docs, setDocs] = useState<CutoffDocument[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedYear, setSelectedYear] = useState<number | 'all'>('all');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [search, setSearch] = useState('');
-  const [viewerDoc, setViewerDoc] = useState<CutoffDocument | null>(null);
+
+  // Selected cutoff entry for comparison table view
+  const [selectedDoc, setSelectedDoc] = useState<CutoffDocument | null>(null);
+  const [pdfViewerOpen, setPdfViewerOpen] = useState(false);
 
   const loadCutoffs = useCallback(async () => {
     setLoading(true);
@@ -37,7 +38,7 @@ export function StudentCutoffsPage() {
       toast(
         'error',
         'Failed to load cutoffs',
-        err instanceof ApiError ? err.message : 'Unable to fetch cutoff documents'
+        err instanceof ApiError ? err.message : 'Unable to load cutoff data'
       );
     } finally {
       setLoading(false);
@@ -48,52 +49,31 @@ export function StudentCutoffsPage() {
     loadCutoffs();
   }, [loadCutoffs]);
 
-  const years = useMemo(() => {
-    const yearSet = new Set<number>(DEFAULT_YEARS);
-    for (const d of docs) {
-      yearSet.add(d.examYear);
-    }
-    return Array.from(yearSet).sort((a, b) => b - a);
-  }, [docs]);
-
-  const categories = useMemo(() => {
-    const set = new Set<string>();
-    for (const d of docs) {
-      if (d.category) set.add(d.category);
-    }
-    return Array.from(set).sort();
-  }, [docs]);
-
   const filteredDocs = useMemo(() => {
-    return docs.filter((d) => {
-      if (selectedYear !== 'all' && d.examYear !== selectedYear) return false;
-      if (selectedCategory !== 'all' && d.category !== selectedCategory) return false;
-      if (search.trim()) {
-        const q = search.trim().toLowerCase();
-        return (
-          d.title.toLowerCase().includes(q) ||
-          d.category.toLowerCase().includes(q) ||
-          String(d.examYear).includes(q) ||
-          (d.description || '').toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [docs, selectedYear, selectedCategory, search]);
+    if (!search.trim()) return docs;
+    const q = search.trim().toLowerCase();
+    return docs.filter(
+      (d) =>
+        d.examName.toLowerCase().includes(q) ||
+        d.title.toLowerCase().includes(q) ||
+        (d.cutoffType || '').toLowerCase().includes(q) ||
+        (d.description || '').toLowerCase().includes(q)
+    );
+  }, [docs, search]);
 
-  const visibleYears = useMemo(() => {
-    if (selectedYear !== 'all') return [selectedYear];
-    return years;
-  }, [years, selectedYear]);
-
-  const docsByYear = useMemo(() => {
-    const map = new Map<number, CutoffDocument[]>();
+  // Group published entries by examName — only exams with published entries appear
+  const groupedByExam = useMemo(() => {
+    const map = new Map<string, CutoffDocument[]>();
     for (const d of filteredDocs) {
-      const list = map.get(d.examYear) || [];
-      list.push(d);
-      map.set(d.examYear, list);
+      const key = d.examName || 'Competitive Exam';
+      const arr = map.get(key) || [];
+      arr.push(d);
+      map.set(key, arr);
     }
-    return map;
+    return Array.from(map.entries()).map(([examName, entries]) => ({
+      examName,
+      entries
+    }));
   }, [filteredDocs]);
 
   const handleDownload = async (doc: CutoffDocument) => {
@@ -108,7 +88,7 @@ export function StudentCutoffsPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = doc.pdf?.originalName || `SSC-GD-${doc.examYear}-${doc.title}.pdf`;
+      a.download = doc.pdf?.originalName || `${doc.examName}-${doc.title}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -118,10 +98,167 @@ export function StudentCutoffsPage() {
     }
   };
 
+  // DETAIL VIEW: Year-wise Category Comparison Table + Original PDF
+  if (selectedDoc) {
+    const tables = selectedDoc.extractedTables || [];
+
+    return (
+      <StudentLayout title={`${selectedDoc.examName} — Cutoffs`}>
+        <div className="space-y-5 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setSelectedDoc(null)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Competitive Exam Cutoffs
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPdfViewerOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md bg-brand-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-brand-700"
+              >
+                <Eye className="h-3.5 w-3.5" />
+                View Original PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDownload(selectedDoc)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-neutral-300 bg-white px-3.5 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download PDF
+              </button>
+            </div>
+          </div>
+
+          {/* Cutoff Header Card */}
+          <div className="rounded-lg border border-neutral-200 bg-white p-4 sm:p-5 dark:border-neutral-800 dark:bg-neutral-900">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="amber">{selectedDoc.examName}</Badge>
+              <Badge variant="neutral">{selectedDoc.cutoffType}</Badge>
+              {selectedDoc.yearRange && (
+                <span className="inline-flex items-center gap-1 text-xs font-mono text-neutral-500">
+                  <Calendar className="h-3.5 w-3.5" />
+                  {selectedDoc.yearRange}
+                </span>
+              )}
+            </div>
+            <h2 className="mt-2.5 text-base sm:text-lg font-bold text-neutral-900 dark:text-neutral-100">
+              {selectedDoc.title}
+            </h2>
+            {selectedDoc.description && (
+              <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+                {selectedDoc.description}
+              </p>
+            )}
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-neutral-500">
+              {selectedDoc.sourceInfo && <span>Source: {selectedDoc.sourceInfo}</span>}
+              <span>Updated: {formatDate(selectedDoc.updatedAt)}</span>
+            </div>
+          </div>
+
+          {/* Extracted Comparison Tables */}
+          {tables.length === 0 ? (
+            <EmptyState
+              icon={<FileText className="h-6 w-6" />}
+              title="Structured comparison table not yet added"
+              description="Open the original PDF above to view the complete cutoff figures."
+              action={
+                <button
+                  type="button"
+                  onClick={() => setPdfViewerOpen(true)}
+                  className="rounded-md bg-brand-600 px-4 py-2 text-xs font-medium text-white hover:bg-brand-700"
+                >
+                  View Original PDF
+                </button>
+              }
+            />
+          ) : (
+            <div className="space-y-6">
+              {tables.map((tbl, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-lg border border-neutral-200 bg-white overflow-hidden dark:border-neutral-800 dark:bg-neutral-900"
+                >
+                  <div className="border-b border-neutral-200 bg-neutral-50 px-4 py-3 dark:border-neutral-800 dark:bg-neutral-950">
+                    <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                      {selectedDoc.examName} — {tbl.tableTitle}
+                    </h3>
+                  </div>
+
+                  {/* Horizontally scrollable on mobile with sticky first Category column */}
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-xs sm:text-sm">
+                      <thead>
+                        <tr className="border-b border-neutral-200 bg-neutral-50/70 text-neutral-600 dark:border-neutral-800 dark:bg-neutral-950/70 dark:text-neutral-300">
+                          <th className="sticky left-0 z-10 min-w-[110px] border-r border-neutral-200 bg-neutral-50 px-4 py-3 font-semibold dark:border-neutral-800 dark:bg-neutral-950">
+                            Category
+                          </th>
+                          {tbl.years.map((yr) => (
+                            <th
+                              key={yr}
+                              className="min-w-[90px] border-r border-neutral-100 px-4 py-3 text-center font-mono font-semibold last:border-r-0 dark:border-neutral-800"
+                            >
+                              {yr}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                        {tbl.rows.map((row, rIdx) => (
+                          <tr
+                            key={rIdx}
+                            className="hover:bg-neutral-50/60 dark:hover:bg-neutral-800/40"
+                          >
+                            <td className="sticky left-0 z-10 border-r border-neutral-200 bg-white px-4 py-3 font-semibold text-neutral-900 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100">
+                              {row.category}
+                            </td>
+                            {tbl.years.map((yr) => {
+                              const val = row.values?.[yr];
+                              const display = val && val.trim() ? val.trim() : 'N/A';
+                              return (
+                                <td
+                                  key={yr}
+                                  className={`border-r border-neutral-100 px-4 py-3 text-center font-mono last:border-r-0 dark:border-neutral-800 ${
+                                    display === 'N/A'
+                                      ? 'text-neutral-400 dark:text-neutral-600'
+                                      : 'font-medium text-neutral-900 dark:text-neutral-100'
+                                  }`}
+                                >
+                                  {display}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <PdfViewerModal
+          open={pdfViewerOpen}
+          onClose={() => setPdfViewerOpen(false)}
+          title={`${selectedDoc.examName} — ${selectedDoc.title}`}
+          pdfUrl={`/api/student/cutoffs/${selectedDoc._id}/pdf`}
+          downloadFileName={selectedDoc.pdf?.originalName || 'exam-cutoff.pdf'}
+        />
+      </StudentLayout>
+    );
+  }
+
+  // EXAM-WISE BOXES VIEW
   return (
-    <StudentLayout title="SSC GD Cutoffs">
+    <StudentLayout title="Competitive Exam Cutoffs">
       <div className="space-y-6 min-w-0">
-        {/* Header Banner */}
         <div className="rounded-lg border border-neutral-200 bg-white p-4 sm:p-5 dark:border-neutral-800 dark:bg-neutral-900">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3">
@@ -130,185 +267,112 @@ export function StudentCutoffsPage() {
               </div>
               <div>
                 <h2 className="text-base sm:text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                  SSC GD Cutoffs
+                  Competitive Exam Cutoffs
                 </h2>
                 <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
-                  Official year-wise SSC GD cutoff PDFs (State-wise, Category-wise, Male/Female,
-                  Force-wise, and Final Result cutoffs).
+                  Select an examination below to view its consolidated multi-year category-wise
+                  cutoff comparison table and original PDF.
                 </p>
               </div>
             </div>
-            <div className="text-xs text-neutral-500 shrink-0">
-              <span className="font-mono font-semibold text-brand-600">{docs.length}</span>{' '}
-              published PDF{docs.length === 1 ? '' : 's'}
-            </div>
-          </div>
-        </div>
 
-        {/* Filters */}
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => setSelectedYear('all')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                selectedYear === 'all'
-                  ? 'bg-brand-600 text-white'
-                  : 'border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800'
-              }`}
-            >
-              All Years
-            </button>
-            {years.map((yr) => (
-              <button
-                key={yr}
-                type="button"
-                onClick={() => setSelectedYear(yr)}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  selectedYear === yr
-                    ? 'bg-brand-600 text-white'
-                    : 'border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800'
-                }`}
-              >
-                {yr}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <div className="relative flex-1 max-w-md">
+            <div className="relative w-full sm:w-64 shrink-0">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-neutral-400" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search cutoff title, category, or year..."
-                className="w-full rounded-md border border-neutral-200 bg-white py-1.5 pl-9 pr-3 text-sm dark:border-neutral-800 dark:bg-neutral-900"
+                placeholder="Search exam or cutoff title..."
+                className="w-full rounded-md border border-neutral-200 bg-white py-1.5 pl-9 pr-3 text-xs dark:border-neutral-800 dark:bg-neutral-950"
               />
             </div>
-            {categories.length > 0 && (
-              <select
-                value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value)}
-                className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-sm dark:border-neutral-800 dark:bg-neutral-900"
-              >
-                <option value="all">All Categories</option>
-                {categories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            )}
           </div>
         </div>
 
-        {/* Year-wise Sections */}
         {loading ? (
           <CardSkeleton count={4} />
+        ) : groupedByExam.length === 0 ? (
+          <EmptyState
+            icon={<Award className="h-6 w-6" />}
+            title="No published exam cutoffs yet"
+            description="Published competitive exam cutoff tables and PDFs will appear here once uploaded by your administrator."
+          />
         ) : (
-          <div className="space-y-6">
-            {visibleYears.map((year) => {
-              const yearDocs = docsByYear.get(year) || [];
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {groupedByExam.map(({ examName, entries }) => {
+              const primary = entries[0];
               return (
-                <section
-                  key={year}
-                  className="rounded-lg border border-neutral-200 bg-white p-4 sm:p-5 dark:border-neutral-800 dark:bg-neutral-900"
+                <div
+                  key={examName}
+                  className="flex flex-col justify-between rounded-lg border border-neutral-200 bg-white p-5 shadow-2xs dark:border-neutral-800 dark:bg-neutral-900"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 pb-3 dark:border-neutral-800">
-                    <div className="flex items-center gap-2">
-                      <Calendar className="h-4 w-4 text-brand-600" />
-                      <h3 className="text-sm sm:text-base font-bold text-neutral-900 dark:text-neutral-100">
-                        SSC GD {year}
-                      </h3>
+                  <div className="space-y-3 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="amber">{examName}</Badge>
+                      {primary.yearRange && (
+                        <span className="font-mono text-[11px] text-neutral-500">
+                          {primary.yearRange}
+                        </span>
+                      )}
                     </div>
-                    <Badge variant={yearDocs.length > 0 ? 'amber' : 'neutral'}>
-                      {yearDocs.length > 0
-                        ? `${yearDocs.length} Document${yearDocs.length > 1 ? 's' : ''}`
-                        : 'Not Uploaded Yet'}
-                    </Badge>
+
+                    {entries.length === 1 ? (
+                      <>
+                        <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                          {primary.title}
+                        </h3>
+                        {primary.description && (
+                          <p className="line-clamp-2 text-xs text-neutral-500 dark:text-neutral-400">
+                            {primary.description}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-medium text-neutral-500">
+                          {entries.length} Cutoff Reports Available:
+                        </p>
+                        <div className="space-y-1.5">
+                          {entries.map((entry) => (
+                            <button
+                              key={entry._id}
+                              type="button"
+                              onClick={() => setSelectedDoc(entry)}
+                              className="flex w-full items-center justify-between gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-2 text-left text-xs hover:border-brand-500 dark:border-neutral-800 dark:bg-neutral-950"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-semibold text-neutral-900 dark:text-neutral-100">
+                                  {entry.title}
+                                </p>
+                                <p className="text-[10px] text-neutral-500">
+                                  {entry.cutoffType}
+                                  {entry.yearRange ? ` · ${entry.yearRange}` : ''}
+                                </p>
+                              </div>
+                              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
-                  {yearDocs.length === 0 ? (
-                    <div className="flex items-center gap-2.5 py-5 text-xs text-neutral-500 dark:text-neutral-400">
-                      <FolderOpen className="h-4 w-4 shrink-0 text-neutral-400" />
-                      <span>
-                        Not Uploaded Yet — Official SSC GD {year} cutoff PDFs will appear here once
-                        uploaded and published by the administrator.
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-                      {yearDocs.map((doc) => (
-                        <div
-                          key={doc._id}
-                          className="flex flex-col justify-between rounded-lg border border-neutral-200 bg-neutral-50/70 p-4 dark:border-neutral-800 dark:bg-neutral-950/60"
-                        >
-                          <div className="space-y-2 min-w-0">
-                            <div className="flex flex-wrap items-center justify-between gap-1.5">
-                              <Badge variant="amber">{doc.category}</Badge>
-                              <span className="font-mono text-[11px] text-neutral-500">
-                                {doc.examYear}
-                              </span>
-                            </div>
-
-                            <h4 className="line-clamp-2 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                              {doc.title}
-                            </h4>
-
-                            {doc.description && (
-                              <p className="line-clamp-2 text-xs text-neutral-500 dark:text-neutral-400">
-                                {doc.description}
-                              </p>
-                            )}
-
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[11px] text-neutral-500">
-                              <span className="flex items-center gap-1">
-                                <FileText className="h-3 w-3" />
-                                {doc.pdf?.pageCount || 1} page
-                                {(doc.pdf?.pageCount || 1) > 1 ? 's' : ''}
-                              </span>
-                              {doc.pdf?.sizeBytes && <span>{formatBytes(doc.pdf.sizeBytes)}</span>}
-                              <span>Uploaded {formatDate(doc.createdAt)}</span>
-                            </div>
-                          </div>
-
-                          <div className="mt-4 grid grid-cols-2 gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setViewerDoc(doc)}
-                              className="inline-flex items-center justify-center gap-1.5 rounded-md bg-brand-600 px-3 py-2 text-xs font-medium text-white hover:bg-brand-700"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                              View PDF
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDownload(doc)}
-                              className="inline-flex items-center justify-center gap-1.5 rounded-md border border-neutral-300 bg-white px-3 py-2 text-xs font-medium text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                              Download
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                  {entries.length === 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDoc(primary)}
+                      className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-brand-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-brand-700"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      View Cutoff
+                    </button>
                   )}
-                </section>
+                </div>
               );
             })}
           </div>
         )}
       </div>
-
-      <PdfViewerModal
-        open={Boolean(viewerDoc)}
-        onClose={() => setViewerDoc(null)}
-        title={viewerDoc ? `${viewerDoc.title} (SSC GD ${viewerDoc.examYear})` : 'Cutoff PDF'}
-        pdfUrl={viewerDoc ? `/api/student/cutoffs/${viewerDoc._id}/pdf` : ''}
-        downloadFileName={viewerDoc?.pdf?.originalName || 'ssc-gd-cutoff.pdf'}
-      />
     </StudentLayout>
   );
 }

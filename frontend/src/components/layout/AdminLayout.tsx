@@ -29,7 +29,7 @@ export function AdminLayout({ title, children }: { title: string; children: Reac
     { label: 'Upload PDF Test', to: '/admin/upload', icon: <FilePlus2 className="h-4 w-4" /> },
     { label: 'Mock Tests', to: '/admin/tests', icon: <FileText className="h-4 w-4" /> },
     { label: 'Study Timetables', to: '/admin/timetables', icon: <CalendarDays className="h-4 w-4" /> },
-    { label: 'SSC GD Cutoffs', to: '/admin/cutoffs', icon: <Award className="h-4 w-4" /> },
+    { label: 'Exam Cutoffs', to: '/admin/cutoffs', icon: <Award className="h-4 w-4" /> },
     {
       label: 'Locked & Violations',
       to: '/admin/locked',

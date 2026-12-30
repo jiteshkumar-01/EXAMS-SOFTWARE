@@ -5,6 +5,7 @@ import { CutoffDocument, ICutoffDocument } from '../models/CutoffDocument.js';
 import { AdminAuditLog } from '../models/AdminAuditLog.js';
 import { AppError } from '../utils/errors.js';
 import { deleteStoredPdf, streamStoredFile, validateAndProcessPdf } from '../services/pdfService.js';
+import { extractCutoffTablesFromPdfBuffer } from '../services/cutoffExtractionService.js';
 
 const booleanFromForm = z.preprocess((val) => {
   if (typeof val === 'boolean') return val;
@@ -17,9 +18,12 @@ const booleanFromForm = z.preprocess((val) => {
 }, z.boolean());
 
 const createCutoffSchema = z.object({
-  title: z.string().trim().min(2, 'PDF title is required').max(200),
-  examYear: z.coerce.number().int().min(2015).max(2050),
-  category: z.string().trim().min(2, 'Cutoff category is required').max(120),
+  examName: z.string().trim().min(2, 'Examination name is required').max(120).default('SSC GD'),
+  title: z.string().trim().min(2, 'Title is required').max(200),
+  cutoffType: z.string().trim().min(2).max(120).optional(),
+  category: z.string().trim().max(120).optional(),
+  examYear: z.coerce.number().int().min(2015).max(2050).optional(),
+  yearRange: z.string().trim().max(50).optional(),
   description: z.string().trim().max(1500).optional().default(''),
   sourceInfo: z.string().trim().max(300).optional().default(''),
   isPublished: booleanFromForm.optional().default(false)
@@ -27,7 +31,34 @@ const createCutoffSchema = z.object({
 
 const updateCutoffSchema = createCutoffSchema.partial();
 
-function sanitizeCutoffForStudent(doc: ICutoffDocument | Record<string, unknown>) {
+const cutoffTableSchema = z.object({
+  tableTitle: z.string().trim().min(1).max(150).default('All India Final Cutoff'),
+  years: z.array(z.string().trim().min(1).max(20)).min(1),
+  rows: z.array(
+    z.object({
+      category: z.string().trim().min(1).max(120),
+      values: z.record(z.string())
+    })
+  )
+});
+
+const updateCutoffTablesSchema = z.object({
+  extractedTables: z.array(cutoffTableSchema),
+  yearRange: z.string().trim().max(50).optional(),
+  verify: z.boolean().optional().default(true),
+  isPublished: z.boolean().optional()
+});
+
+function computeYearRange(tables: Array<{ years: string[] }>): string {
+  const allYears = Array.from(new Set(tables.flatMap((t) => t.years))).sort(
+    (a, b) => Number(a) - Number(b)
+  );
+  if (allYears.length >= 2) return `${allYears[0]} - ${allYears[allYears.length - 1]}`;
+  if (allYears.length === 1) return allYears[0];
+  return '';
+}
+
+function sanitizeCutoff(doc: ICutoffDocument | Record<string, unknown>) {
   const obj =
     typeof (doc as ICutoffDocument).toObject === 'function'
       ? (doc as ICutoffDocument).toObject()
@@ -35,12 +66,19 @@ function sanitizeCutoffForStudent(doc: ICutoffDocument | Record<string, unknown>
   const pdf = (obj as Record<string, unknown>).pdf as Record<string, unknown> | undefined;
   return {
     _id: obj._id,
+    examName: obj.examName || 'SSC GD',
     title: obj.title,
+    cutoffType: obj.cutoffType || obj.category || 'All India Final Cutoff',
+    yearRange: obj.yearRange || (obj.examYear ? String(obj.examYear) : ''),
     examYear: obj.examYear,
-    category: obj.category,
-    description: obj.description,
-    sourceInfo: obj.sourceInfo,
-    isPublished: obj.isPublished,
+    category: obj.category || obj.cutoffType || 'All India Final Cutoff',
+    description: obj.description || '',
+    sourceInfo: obj.sourceInfo || '',
+    extractedTables: obj.extractedTables || [],
+    extractionStatus: obj.extractionStatus || 'needs_review',
+    verifiedByAdmin: Boolean(obj.verifiedByAdmin),
+    isScannedOrSparse: Boolean(obj.isScannedOrSparse),
+    isPublished: Boolean(obj.isPublished),
     createdAt: obj.createdAt,
     updatedAt: obj.updatedAt,
     pdf: pdf
@@ -54,8 +92,8 @@ function sanitizeCutoffForStudent(doc: ICutoffDocument | Record<string, unknown>
 }
 
 export async function listAdminCutoffs(_req: AuthenticatedRequest, res: Response): Promise<void> {
-  const docs = await CutoffDocument.find().sort({ examYear: -1, createdAt: -1 }).lean();
-  res.json({ success: true, data: docs.map((d) => sanitizeCutoffForStudent(d)) });
+  const docs = await CutoffDocument.find().sort({ createdAt: -1 }).lean();
+  res.json({ success: true, data: docs.map((d) => sanitizeCutoff(d)) });
 }
 
 export async function createAdminCutoff(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -70,26 +108,39 @@ export async function createAdminCutoff(req: AuthenticatedRequest, res: Response
     req.file.mimetype
   );
 
-  // Prevent duplicate upload for same year, category, and file hash
+  const resolvedType = parsed.cutoffType || parsed.category || 'All India Final Cutoff';
+
+  // Prevent duplicate upload for same exam & file hash
   const existingDuplicate = await CutoffDocument.findOne({
-    examYear: parsed.examYear,
-    category: parsed.category,
+    examName: parsed.examName,
     'pdf.sha256': processed.sha256
   });
   if (existingDuplicate) {
     await deleteStoredPdf(processed.storagePath, processed.gridFsId);
     throw new AppError(
-      `This exact PDF has already been uploaded for ${parsed.examYear} (${parsed.category}).`,
+      `This exact PDF has already been uploaded for ${parsed.examName}.`,
       409,
       'DUPLICATE_CUTOFF_PDF'
     );
   }
 
+  const extraction = await extractCutoffTablesFromPdfBuffer(req.file.buffer);
+  const resolvedYearRange = parsed.yearRange || extraction.yearRange;
+  const yearsNumeric = extraction.tables
+    .flatMap((t) => t.years)
+    .map((y) => Number(y))
+    .filter((n) => Number.isFinite(n));
+  const latestYear =
+    parsed.examYear || (yearsNumeric.length > 0 ? Math.max(...yearsNumeric) : 2025);
+
   try {
     const doc = await CutoffDocument.create({
+      examName: parsed.examName,
       title: parsed.title,
-      examYear: parsed.examYear,
-      category: parsed.category,
+      cutoffType: resolvedType,
+      category: resolvedType,
+      yearRange: resolvedYearRange,
+      examYear: latestYear,
       description: parsed.description,
       sourceInfo: parsed.sourceInfo,
       pdf: {
@@ -102,6 +153,10 @@ export async function createAdminCutoff(req: AuthenticatedRequest, res: Response
         sha256: processed.sha256,
         pageCount: processed.pageCount
       },
+      extractedTables: extraction.tables,
+      extractionStatus: extraction.extractionStatus,
+      verifiedByAdmin: false,
+      isScannedOrSparse: extraction.isScannedOrSparse,
       isPublished: Boolean(parsed.isPublished),
       uploadedBy: req.user!.id
     });
@@ -111,11 +166,16 @@ export async function createAdminCutoff(req: AuthenticatedRequest, res: Response
       action: 'CREATE_CUTOFF_PDF',
       targetType: 'cutoff_document',
       targetId: doc._id,
-      details: { title: doc.title, examYear: doc.examYear, category: doc.category },
+      details: {
+        examName: doc.examName,
+        title: doc.title,
+        cutoffType: doc.cutoffType,
+        tablesExtracted: extraction.tables.length
+      },
       ipAddress: req.ip
     });
 
-    res.status(201).json({ success: true, data: sanitizeCutoffForStudent(doc) });
+    res.status(201).json({ success: true, data: sanitizeCutoff(doc) });
   } catch (err) {
     await deleteStoredPdf(processed.storagePath, processed.gridFsId);
     throw err;
@@ -129,16 +189,46 @@ export async function updateAdminCutoff(req: AuthenticatedRequest, res: Response
   }
 
   const parsed = updateCutoffSchema.parse(req.body);
+  if (parsed.examName !== undefined) doc.examName = parsed.examName;
   if (parsed.title !== undefined) doc.title = parsed.title;
+  if (parsed.cutoffType !== undefined) {
+    doc.cutoffType = parsed.cutoffType;
+    doc.category = parsed.cutoffType;
+  } else if (parsed.category !== undefined) {
+    doc.category = parsed.category;
+    doc.cutoffType = parsed.category;
+  }
+  if (parsed.yearRange !== undefined) doc.yearRange = parsed.yearRange;
   if (parsed.examYear !== undefined) doc.examYear = parsed.examYear;
-  if (parsed.category !== undefined) doc.category = parsed.category;
   if (parsed.description !== undefined) doc.description = parsed.description;
   if (parsed.sourceInfo !== undefined) doc.sourceInfo = parsed.sourceInfo;
   if (parsed.isPublished !== undefined) doc.isPublished = parsed.isPublished;
   doc.updatedBy = req.user!.id as unknown as typeof doc.updatedBy;
   await doc.save();
 
-  res.json({ success: true, data: sanitizeCutoffForStudent(doc) });
+  res.json({ success: true, data: sanitizeCutoff(doc) });
+}
+
+export async function updateAdminCutoffTables(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const doc = await CutoffDocument.findById(req.params.id);
+  if (!doc) {
+    throw new AppError('Cutoff document not found.', 404, 'NOT_FOUND');
+  }
+
+  const parsed = updateCutoffTablesSchema.parse(req.body);
+  doc.extractedTables = parsed.extractedTables;
+  doc.yearRange = parsed.yearRange || computeYearRange(parsed.extractedTables);
+  if (parsed.verify) {
+    doc.verifiedByAdmin = true;
+    doc.extractionStatus = 'verified';
+  }
+  if (parsed.isPublished !== undefined) {
+    doc.isPublished = parsed.isPublished;
+  }
+  doc.updatedBy = req.user!.id as unknown as typeof doc.updatedBy;
+  await doc.save();
+
+  res.json({ success: true, data: sanitizeCutoff(doc) });
 }
 
 export async function replaceAdminCutoffPdf(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -155,6 +245,7 @@ export async function replaceAdminCutoffPdf(req: AuthenticatedRequest, res: Resp
     req.file.originalname,
     req.file.mimetype
   );
+  const extraction = await extractCutoffTablesFromPdfBuffer(req.file.buffer);
   const oldPath = doc.pdf?.storagePath;
   const oldGridFsId = doc.pdf?.gridFsId;
 
@@ -168,6 +259,11 @@ export async function replaceAdminCutoffPdf(req: AuthenticatedRequest, res: Resp
     sha256: processed.sha256,
     pageCount: processed.pageCount
   };
+  doc.extractedTables = extraction.tables;
+  doc.yearRange = extraction.yearRange || doc.yearRange;
+  doc.extractionStatus = extraction.extractionStatus;
+  doc.verifiedByAdmin = false;
+  doc.isScannedOrSparse = extraction.isScannedOrSparse;
   doc.updatedBy = req.user!.id as unknown as typeof doc.updatedBy;
   await doc.save();
 
@@ -175,7 +271,7 @@ export async function replaceAdminCutoffPdf(req: AuthenticatedRequest, res: Resp
     await deleteStoredPdf(oldPath, oldGridFsId);
   }
 
-  res.json({ success: true, data: sanitizeCutoffForStudent(doc) });
+  res.json({ success: true, data: sanitizeCutoff(doc) });
 }
 
 export async function publishAdminCutoff(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -186,10 +282,14 @@ export async function publishAdminCutoff(req: AuthenticatedRequest, res: Respons
 
   doc.isPublished =
     req.body?.isPublished !== undefined ? Boolean(req.body.isPublished) : !doc.isPublished;
+  if (doc.isPublished) {
+    doc.verifiedByAdmin = true;
+    if (doc.extractedTables.length > 0) doc.extractionStatus = 'verified';
+  }
   doc.updatedBy = req.user!.id as unknown as typeof doc.updatedBy;
   await doc.save();
 
-  res.json({ success: true, data: sanitizeCutoffForStudent(doc) });
+  res.json({ success: true, data: sanitizeCutoff(doc) });
 }
 
 export async function deleteAdminCutoff(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -210,7 +310,7 @@ export async function deleteAdminCutoff(req: AuthenticatedRequest, res: Response
     action: 'DELETE_CUTOFF_PDF',
     targetType: 'cutoff_document',
     targetId: doc._id,
-    details: { title: doc.title, examYear: doc.examYear },
+    details: { examName: doc.examName, title: doc.title },
     ipAddress: req.ip
   });
 
@@ -223,7 +323,7 @@ export async function streamAdminCutoffPdf(req: AuthenticatedRequest, res: Respo
     throw new AppError('Cutoff PDF not found.', 404, 'PDF_NOT_FOUND');
   }
 
-  const safeFilename = encodeURIComponent(doc.pdf.originalName || 'ssc-gd-cutoff.pdf');
+  const safeFilename = encodeURIComponent(doc.pdf.originalName || 'exam-cutoff.pdf');
   const streamed = await streamStoredFile(doc.pdf, res, {
     'Content-Type': 'application/pdf',
     'Content-Disposition': `inline; filename*=UTF-8''${safeFilename}`,
@@ -237,9 +337,23 @@ export async function streamAdminCutoffPdf(req: AuthenticatedRequest, res: Respo
 
 export async function listPublishedCutoffs(_req: AuthenticatedRequest, res: Response): Promise<void> {
   const docs = await CutoffDocument.find({ isPublished: true })
-    .sort({ examYear: -1, createdAt: -1 })
+    .sort({ examName: 1, createdAt: -1 })
     .lean();
-  res.json({ success: true, data: docs.map((d) => sanitizeCutoffForStudent(d)) });
+  res.json({ success: true, data: docs.map((d) => sanitizeCutoff(d)) });
+}
+
+export async function getPublishedCutoffById(
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> {
+  const doc = await CutoffDocument.findOne({
+    _id: req.params.id,
+    isPublished: true
+  }).lean();
+  if (!doc) {
+    throw new AppError('Cutoff entry not found or not published.', 404, 'NOT_FOUND');
+  }
+  res.json({ success: true, data: sanitizeCutoff(doc) });
 }
 
 export async function streamStudentCutoffPdf(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -252,7 +366,7 @@ export async function streamStudentCutoffPdf(req: AuthenticatedRequest, res: Res
     throw new AppError('Cutoff PDF not found.', 404, 'PDF_NOT_FOUND');
   }
 
-  const safeFilename = encodeURIComponent(doc.pdf.originalName || 'ssc-gd-cutoff.pdf');
+  const safeFilename = encodeURIComponent(doc.pdf.originalName || 'exam-cutoff.pdf');
   const disposition = req.query.download === '1' ? 'attachment' : 'inline';
   const streamed = await streamStoredFile(doc.pdf, res, {
     'Content-Type': 'application/pdf',
