@@ -52,7 +52,7 @@ export function AppShell({ title, navItems, children }: AppShellProps) {
       {/* Top Logo Header */}
       <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-neutral-200 px-4 dark:border-neutral-800">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-brand-600 text-white">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-brand-600 text-white">
             <ShieldCheck className="h-4 w-4" />
           </div>
           <div className="min-w-0 leading-tight">
@@ -77,7 +77,7 @@ export function AppShell({ title, navItems, children }: AppShellProps) {
       </div>
 
       {/* Independently Scrollable Navigation Area */}
-      <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+      <nav className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
         {navItems.map((item) => {
           const active =
             location.pathname === item.to ||
@@ -89,14 +89,14 @@ export function AppShell({ title, navItems, children }: AppShellProps) {
               key={item.to}
               to={item.to}
               onClick={() => setMobileOpen(false)}
-              className={`flex min-h-[40px] items-center justify-between gap-2 rounded-md px-3 py-2 text-[13px] font-medium transition-colors ${
+              className={`flex items-center justify-between rounded-md px-3 py-2 text-sm font-medium transition-colors ${
                 active
-                  ? 'border-l-2 border-brand-600 bg-brand-50 text-brand-700 dark:border-brand-500 dark:bg-brand-950/50 dark:text-brand-300'
-                  : 'border-l-2 border-transparent text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100'
+                  ? 'bg-brand-50 text-brand-700 dark:bg-brand-950/50 dark:text-brand-300'
+                  : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100'
               }`}
             >
-              <span className="flex min-w-0 items-center gap-3">
-                <span className="shrink-0 [&>svg]:h-4 [&>svg]:w-4">{item.icon}</span>
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span className="shrink-0">{item.icon}</span>
                 <span className="truncate">{item.label}</span>
               </span>
               {item.badge !== undefined && item.badge > 0 && (
@@ -127,9 +127,9 @@ export function AppShell({ title, navItems, children }: AppShellProps) {
         <button
           type="button"
           onClick={handleLogout}
-          className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-xs font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
         >
-          <LogOut className="h-4 w-4 shrink-0" />
+          <LogOut className="h-3.5 w-3.5 shrink-0" />
           <span>Sign out</span>
         </button>
       </div>
@@ -139,7 +139,7 @@ export function AppShell({ title, navItems, children }: AppShellProps) {
   return (
     <div className="min-h-[100dvh] bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 flex overflow-x-clip">
       {/* Desktop Fixed Sidebar */}
-      <aside className="hidden md:fixed md:inset-y-0 md:left-0 md:z-30 md:block md:w-64">
+      <aside className="hidden md:fixed md:inset-y-0 md:left-0 md:z-30 md:block md:w-60">
         {renderSidebar(false)}
       </aside>
 
@@ -155,7 +155,7 @@ export function AppShell({ title, navItems, children }: AppShellProps) {
           onClick={() => setMobileOpen(false)}
         />
         <div
-          className={`relative z-10 h-[100dvh] w-72 max-w-[85vw] transform transition-transform duration-200 ease-out ${
+          className={`relative z-10 h-[100dvh] w-64 max-w-[85vw] transform transition-transform duration-200 ease-out ${
             mobileOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
         >
@@ -164,7 +164,7 @@ export function AppShell({ title, navItems, children }: AppShellProps) {
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0 md:pl-64">
+      <div className="flex-1 flex flex-col min-w-0 md:pl-60">
         <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between border-b border-neutral-200 bg-white/95 backdrop-blur-xs px-4 sm:px-6 dark:border-neutral-800 dark:bg-neutral-900/95">
           <div className="flex items-center gap-3 min-w-0">
             <button
