@@ -3,7 +3,7 @@ import { Eye, KeyRound, Search, UserCheck, Users, UserX } from 'lucide-react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { Pagination } from '../../components/ui/Pagination';
+import { DEFAULT_PAGE_SIZE, Pagination } from '../../components/ui/Pagination';
 import { TableSkeleton } from '../../components/ui/Skeleton';
 import { api, ApiError } from '../../services/api';
 import { useToast } from '../../contexts/ToastContext';
@@ -26,7 +26,7 @@ export function AdminStudentsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
-  const limit = 8;
+  const limit = DEFAULT_PAGE_SIZE;
 
   const [selectedDetails, setSelectedDetails] = useState<{
     student: User;

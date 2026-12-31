@@ -15,6 +15,7 @@ import { AdminStudentsPage } from './pages/admin/AdminStudentsPage';
 import { AdminTimetablesPage } from './pages/admin/AdminTimetablesPage';
 import { AdminCutoffsPage } from './pages/admin/AdminCutoffsPage';
 import { StudentDashboardPage } from './pages/student/StudentDashboardPage';
+import { StudentMockTestsPage } from './pages/student/StudentMockTestsPage';
 import { StudentStudyPlannerPage } from './pages/student/StudentStudyPlannerPage';
 import { StudentCutoffsPage } from './pages/student/StudentCutoffsPage';
 import { StudentHistoryPage } from './pages/student/StudentHistoryPage';
@@ -130,7 +131,7 @@ export function App() {
                 path="/student/tests"
                 element={
                   <ProtectedRoute role="student">
-                    <StudentDashboardPage />
+                    <StudentMockTestsPage />
                   </ProtectedRoute>
                 }
               />

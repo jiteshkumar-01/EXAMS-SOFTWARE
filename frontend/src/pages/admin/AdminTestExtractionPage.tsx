@@ -16,7 +16,7 @@ import {
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { PdfPageCropper } from '../../components/admin/PdfPageCropper';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
-import { Pagination } from '../../components/ui/Pagination';
+import { DEFAULT_PAGE_SIZE, Pagination } from '../../components/ui/Pagination';
 import { TableSkeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../contexts/ToastContext';
 import { api, ApiError } from '../../services/api';
@@ -73,7 +73,7 @@ export function AdminTestExtractionPage() {
   const [filterSection, setFilterSection] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
-  const limit = 8;
+  const limit = DEFAULT_PAGE_SIZE;
   const [editing, setEditing] = useState<Question | null>(null);
   const [showPdfCropper, setShowPdfCropper] = useState(false);
   const [saving, setSaving] = useState(false);

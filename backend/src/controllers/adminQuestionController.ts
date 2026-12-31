@@ -228,6 +228,25 @@ export async function updateQuestion(req: AuthenticatedRequest, res: Response): 
   if (body.displayOrder !== undefined) q.displayOrder = Number(body.displayOrder);
 
   if (body.status && ['verified', 'needs_review', 'flagged', 'ocr_required'].includes(body.status)) {
+    if (body.status === 'verified' && !q.isExcluded) {
+      const { detectCorruptedDevanagari } = await import('../utils/unicode.js');
+      const combinedText = [q.questionText, q.options.A, q.options.B, q.options.C, q.options.D].join(' ');
+      if (detectCorruptedDevanagari(combinedText).corrupted) {
+        throw new AppError(
+          'Cannot mark question as verified while Hindi text is corrupted or uses legacy encoding.',
+          400,
+          'HINDI_ENCODING_CORRUPTED'
+        );
+      }
+      const filledCount = (['A', 'B', 'C', 'D'] as AnswerOption[]).filter((k) => Boolean(q.options[k])).length;
+      if (filledCount < 4) {
+        throw new AppError(
+          'Cannot mark question as verified while any option (A-D) is empty.',
+          400,
+          'INCOMPLETE_OPTIONS'
+        );
+      }
+    }
     q.extraction.status = body.status;
     if (body.status === 'verified') {
       q.extraction.flags = [];
@@ -236,10 +255,13 @@ export async function updateQuestion(req: AuthenticatedRequest, res: Response): 
   } else {
     const filled = (['A', 'B', 'C', 'D'] as AnswerOption[]).filter((k) => Boolean(q.options[k])).length;
     if (filled === 4) {
+      const { detectCorruptedDevanagari } = await import('../utils/unicode.js');
+      const combinedText = [q.questionText, q.options.A, q.options.B, q.options.C, q.options.D].join(' ');
+      const hindiCorrupted = detectCorruptedDevanagari(combinedText).corrupted;
       q.extraction.flags = q.extraction.flags.filter(
-        (f) => f !== 'MISSING_OPTIONS' && f !== 'INCOMPLETE_QUESTION_TEXT'
+        (f) => f !== 'MISSING_OPTIONS' && f !== 'INCOMPLETE_QUESTION_TEXT' && (!hindiCorrupted ? f !== 'HINDI_ENCODING_CORRUPTED' : true)
       );
-      if (q.extraction.flags.length === 0) {
+      if (q.extraction.flags.length === 0 && !hindiCorrupted) {
         q.extraction.status = 'verified';
         q.extraction.confidence = 1;
       }
@@ -344,13 +366,47 @@ export async function bulkUpdateQuestions(req: AuthenticatedRequest, res: Respon
   if (section !== undefined && section.trim()) update.section = section.trim();
   if (marks !== undefined) update.marks = Number(marks);
   if (negativeMarks !== undefined) update.negativeMarks = Number(negativeMarks);
-  if (markVerified) {
-    update['extraction.status'] = 'verified';
-    update['extraction.flags'] = [];
-    update['extraction.confidence'] = 1;
+
+  if (Object.keys(update).length > 0) {
+    await Question.updateMany(filter, { $set: update });
   }
 
-  await Question.updateMany(filter, { $set: update });
+  if (markVerified) {
+    const { detectCorruptedDevanagari } = await import('../utils/unicode.js');
+    const candidates = await Question.find(filter).lean();
+    const validIds: unknown[] = [];
+    for (const c of candidates) {
+      if (c.isExcluded) {
+        validIds.push(c._id);
+        continue;
+      }
+      const filledCount = (['A', 'B', 'C', 'D'] as AnswerOption[]).filter((k) =>
+        Boolean(c.options?.[k])
+      ).length;
+      if (filledCount < 4) continue;
+      const combinedText = [
+        c.questionText || '',
+        c.options?.A || '',
+        c.options?.B || '',
+        c.options?.C || '',
+        c.options?.D || ''
+      ].join(' ');
+      if (detectCorruptedDevanagari(combinedText).corrupted) continue;
+      validIds.push(c._id);
+    }
+    if (validIds.length > 0) {
+      await Question.updateMany(
+        { _id: { $in: validIds } },
+        {
+          $set: {
+            'extraction.status': 'verified',
+            'extraction.flags': [],
+            'extraction.confidence': 1
+          }
+        }
+      );
+    }
+  }
   const updatedTest = await recalculateTestFromQuestions(String(req.params.id));
   const questions = await Question.find({ testId: String(req.params.id) })
     .sort({ displayOrder: 1, questionNumber: 1 })

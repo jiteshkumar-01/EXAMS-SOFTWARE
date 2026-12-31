@@ -366,12 +366,89 @@ describe('SSC GD Mock Test Pro: Hindi Unicode, 4-Section Detection, Template & >
     expect(s2Block.status).toBe(403);
     expect(s2Block.body.error.code).toBe('SCORE_ABOVE_60_LOCKED');
 
-    // Admin performance-locks endpoint lists both locks with pagination
+    // Admin performance-locks endpoint lists both locks with default limit=9 pagination
     const adminLocks = await request(app)
-      .get('/api/admin/performance-locks?page=1&limit=10')
+      .get('/api/admin/performance-locks?page=1')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(adminLocks.status).toBe(200);
     expect(adminLocks.body.data.total).toBe(2);
+    expect(adminLocks.body.data.limit).toBe(9);
     expect(adminLocks.body.data.items[0].lockReason).toBe('SCORE_ABOVE_60');
+  });
+
+  it('6. Student dashboard returns real analytics and admin cannot verify corrupted Hindi questions', async () => {
+    const dashRes = await request(app)
+      .get('/api/student/dashboard')
+      .set('Authorization', `Bearer ${student1Token}`);
+    expect(dashRes.status).toBe(200);
+    const dash = dashRes.body.data;
+    expect(dash.stats.testsCompleted).toBeGreaterThanOrEqual(3);
+    expect(dash.stats.lockedMockTests).toBeGreaterThanOrEqual(1);
+    expect(dash.stats.bestScorePercent).toBeGreaterThan(60);
+    expect(Array.isArray(dash.scoreProgression)).toBe(true);
+    expect(dash.scoreProgression.length).toBeGreaterThanOrEqual(3);
+    expect(Array.isArray(dash.subjectPerformance)).toBe(true);
+    expect(dash.studyProgress).toBeDefined();
+
+    // Create a question with corrupted KrutiDev Hindi text and verify it cannot be marked verified
+    const pdfBuf = await createTrailingHeadingPdf('Guard Test PDF');
+    const createRes = await request(app)
+      .post('/api/admin/tests/upload')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .field('title', 'Corrupted Hindi Verification Guard Test')
+      .field('subject', 'SSC GD')
+      .field('durationMinutes', '30')
+      .field('maxAttempts', '1')
+      .field('marksPerCorrect', '2')
+      .field('negativeMarksPerWrong', '0.5')
+      .attach('pdf', pdfBuf, 'guard.pdf');
+    expect(createRes.status).toBe(201);
+    const guardTestId = createRes.body.data._id;
+
+    const addQ = await request(app)
+      .post(`/api/admin/tests/${guardTestId}/questions`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        questionNumber: 99,
+        section: 'Hindi',
+        questionText: 'fuEufyf[kr esa ls dkSu lk fodYi lgh gS?',
+        options: { A: 'एक', B: 'दो', C: 'तीन', D: 'चार' },
+        correctAnswer: 'A',
+        marks: 2,
+        negativeMarks: 0.5
+      });
+    expect(addQ.status).toBe(400);
+    expect(addQ.body.error.code).toBe('INVALID_UNICODE_TEXT');
+
+    // Simulate an extracted question flagged as needs_review with corrupted Hindi text
+    const corruptedQ = await Question.create({
+      testId: guardTestId,
+      questionCode: 'Q-CORRUPT-1',
+      questionNumber: 99,
+      section: 'Hindi',
+      questionText: 'fuEufyf[kr esa ls dkSu lk fodYi lgh gS?',
+      options: { A: '1', B: '2', C: '3', D: '4' },
+      correctAnswer: 'A',
+      acceptedAnswers: ['A'],
+      marks: 2,
+      negativeMarks: 0.5,
+      language: 'hi',
+      questionType: 'mcq',
+      displayOrder: 99,
+      extraction: {
+        confidence: 0.5,
+        answerConfidence: 1,
+        status: 'needs_review',
+        flags: ['HINDI_ENCODING_CORRUPTED'],
+        sourcePage: 1
+      }
+    });
+
+    const verifyFail = await request(app)
+      .put(`/api/admin/tests/${guardTestId}/questions/${corruptedQ._id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'verified' });
+    expect(verifyFail.status).toBe(400);
+    expect(verifyFail.body.error.code).toBe('HINDI_ENCODING_CORRUPTED');
   });
 });

@@ -4,7 +4,7 @@ import { Activity, Lock, Maximize2, Radio, ShieldAlert } from 'lucide-react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { Pagination } from '../../components/ui/Pagination';
+import { DEFAULT_PAGE_SIZE, Pagination } from '../../components/ui/Pagination';
 import { api } from '../../services/api';
 import { TestAttempt } from '../../types';
 import { formatCountdown } from '../../utils/format';
@@ -34,7 +34,7 @@ export function AdminLiveMonitorPage() {
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [connected, setConnected] = useState(false);
   const [page, setPage] = useState(1);
-  const limit = 8;
+  const limit = DEFAULT_PAGE_SIZE;
 
   useEffect(() => {
     // Load initial active & locked attempts

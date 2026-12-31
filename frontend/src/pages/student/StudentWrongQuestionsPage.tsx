@@ -17,6 +17,7 @@ import {
 import { StudentLayout } from '../../components/layout/StudentLayout';
 import { Badge } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { DEFAULT_PAGE_SIZE, Pagination } from '../../components/ui/Pagination';
 import { CardSkeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../contexts/ToastContext';
 import { api, ApiError } from '../../services/api';
@@ -127,6 +128,8 @@ export function StudentWrongQuestionsPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [summaryPage, setSummaryPage] = useState(1);
+  const [detailPage, setDetailPage] = useState(1);
 
   const loadList = useCallback(async () => {
     setLoading(true);
@@ -163,6 +166,7 @@ export function StudentWrongQuestionsPage() {
   );
 
   useEffect(() => {
+    setDetailPage(1);
     if (attemptId) {
       loadDetail(attemptId);
     } else {
@@ -170,6 +174,10 @@ export function StudentWrongQuestionsPage() {
       loadList();
     }
   }, [attemptId, loadDetail, loadList]);
+
+  useEffect(() => {
+    setSummaryPage(1);
+  }, [search]);
 
   const filteredSummaries = useMemo(() => {
     if (!search.trim()) return summaries;
@@ -183,11 +191,18 @@ export function StudentWrongQuestionsPage() {
     );
   }, [summaries, search]);
 
+  const totalSummaryPages = Math.max(1, Math.ceil(filteredSummaries.length / DEFAULT_PAGE_SIZE));
+  const safeSummaryPage = Math.min(summaryPage, totalSummaryPages);
+  const paginatedSummaries = useMemo(() => {
+    const start = (safeSummaryPage - 1) * DEFAULT_PAGE_SIZE;
+    return filteredSummaries.slice(start, start + DEFAULT_PAGE_SIZE);
+  }, [filteredSummaries, safeSummaryPage]);
+
   const groupedByDay = useMemo(() => {
     const groups: Array<{ dayKey: string; dayLabel: string; items: WrongQuestionSummary[] }> = [];
     const map = new Map<string, { dayKey: string; dayLabel: string; items: WrongQuestionSummary[] }>();
 
-    for (const item of filteredSummaries) {
+    for (const item of paginatedSummaries) {
       const key = getDayKey(item.submittedAt);
       let group = map.get(key);
       if (!group) {
@@ -198,7 +213,7 @@ export function StudentWrongQuestionsPage() {
       group.items.push(item);
     }
     return groups;
-  }, [filteredSummaries]);
+  }, [paginatedSummaries]);
 
   if (attemptId) {
     if (loading) {
@@ -242,6 +257,13 @@ export function StudentWrongQuestionsPage() {
     }
 
     const wrongQuestions = detail.wrongQuestions || [];
+    const totalDetailPages = Math.max(1, Math.ceil(wrongQuestions.length / DEFAULT_PAGE_SIZE));
+    const safeDetailPage = Math.min(detailPage, totalDetailPages);
+    const detailStartIdx = (safeDetailPage - 1) * DEFAULT_PAGE_SIZE;
+    const paginatedWrongQuestions = wrongQuestions.slice(
+      detailStartIdx,
+      detailStartIdx + DEFAULT_PAGE_SIZE
+    );
 
     return (
       <StudentLayout title={`Wrong Questions — ${detail.test.title}`}>
@@ -296,7 +318,8 @@ export function StudentWrongQuestionsPage() {
             />
           ) : (
             <div className="space-y-4">
-              {wrongQuestions.map((q, idx) => {
+              {paginatedWrongQuestions.map((q, idx) => {
+                const globalIdx = detailStartIdx + idx;
                 const accepted = new Set<string>(q.acceptedAnswers || []);
                 if (q.correctAnswer) accepted.add(q.correctAnswer);
                 const isHindi = q.language === 'hi' || q.language === 'bilingual';
@@ -320,7 +343,7 @@ export function StudentWrongQuestionsPage() {
                         </span>
                         <button
                           type="button"
-                          onClick={() => setActiveIndex(idx)}
+                          onClick={() => setActiveIndex(globalIdx)}
                           className="inline-flex items-center gap-1.5 rounded-md border border-brand-500/40 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 hover:bg-brand-100 dark:border-brand-500/40 dark:bg-brand-950/50 dark:text-brand-300 dark:hover:bg-brand-950"
                         >
                           <Eye className="h-3.5 w-3.5" />
@@ -427,6 +450,14 @@ export function StudentWrongQuestionsPage() {
                   </div>
                 );
               })}
+              <Pagination
+                page={safeDetailPage}
+                limit={DEFAULT_PAGE_SIZE}
+                total={wrongQuestions.length}
+                onPageChange={setDetailPage}
+                itemLabel="wrong questions"
+                className="rounded-lg border border-neutral-200 dark:border-neutral-800"
+              />
             </div>
           )}
 
@@ -676,6 +707,15 @@ export function StudentWrongQuestionsPage() {
                 </div>
               </section>
             ))}
+
+            <Pagination
+              page={safeSummaryPage}
+              limit={DEFAULT_PAGE_SIZE}
+              total={filteredSummaries.length}
+              onPageChange={setSummaryPage}
+              itemLabel="mock tests"
+              className="rounded-lg border border-neutral-200 dark:border-neutral-800"
+            />
           </div>
         )}
       </div>

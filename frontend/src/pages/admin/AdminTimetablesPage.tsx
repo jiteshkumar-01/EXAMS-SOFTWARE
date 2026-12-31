@@ -17,7 +17,7 @@ import { PdfViewerModal } from '../../components/ui/PdfViewerModal';
 import { Badge } from '../../components/ui/Badge';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { Pagination } from '../../components/ui/Pagination';
+import { DEFAULT_PAGE_SIZE, Pagination } from '../../components/ui/Pagination';
 import { TableSkeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../contexts/ToastContext';
 import { api, ApiError } from '../../services/api';
@@ -32,7 +32,7 @@ export function AdminTimetablesPage() {
   const [selected, setSelected] = useState<StudyTimetable | null>(null);
   const [activeDay, setActiveDay] = useState<number>(1);
   const [page, setPage] = useState(1);
-  const limit = 8;
+  const limit = DEFAULT_PAGE_SIZE;
 
   const pagedTimetables = useMemo(
     () => timetables.slice((page - 1) * limit, page * limit),

@@ -277,7 +277,7 @@ export async function getPerformanceLocks(req: AuthenticatedRequest, res: Respon
 
   if (rawPage !== undefined || rawLimit !== undefined) {
     const page = Math.max(1, Number(rawPage) || 1);
-    const limit = Math.min(100, Math.max(1, Number(rawLimit) || 10));
+    const limit = Math.min(100, Math.max(1, Number(rawLimit) || 9));
     const total = filtered.length;
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const start = (page - 1) * limit;

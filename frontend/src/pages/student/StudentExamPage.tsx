@@ -572,10 +572,10 @@ export function StudentExamPage() {
       onCopy={(e) => e.preventDefault()}
       onCut={(e) => e.preventDefault()}
       onPaste={(e) => e.preventDefault()}
-      className="exam-protected no-print h-[100dvh] overflow-hidden flex flex-col bg-neutral-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
+      className="exam-protected no-print min-h-[100dvh] flex flex-col bg-neutral-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
     >
-      {/* STRICTLY STICKY / FIXED TOP EXAM HEADER */}
-      <header className="shrink-0 z-50 w-full border-b border-neutral-200 bg-white/95 backdrop-blur-xs shadow-xs dark:border-neutral-800 dark:bg-neutral-900/95">
+      {/* STRICTLY STICKY TOP EXAM HEADER */}
+      <header className="sticky top-0 z-50 w-full border-b border-neutral-200 bg-white/95 backdrop-blur-xs shadow-xs dark:border-neutral-800 dark:bg-neutral-900/95">
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4 sm:py-2.5">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-brand-600 text-white">
@@ -680,9 +680,9 @@ export function StudentExamPage() {
       )}
 
       {/* MAIN TWO-COLUMN CBT WORKSPACE */}
-      <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden flex flex-col lg:flex-row">
+      <div className="flex-1 flex flex-col lg:flex-row lg:items-start gap-3 p-2 sm:p-3">
         {/* LEFT: QUESTION AREA */}
-        <div className="flex-1 flex flex-col justify-between bg-white dark:bg-neutral-900 m-2 sm:m-3 rounded-lg border border-neutral-200 dark:border-neutral-800 lg:overflow-hidden">
+        <div className="flex-1 min-w-0 flex flex-col justify-between bg-white dark:bg-neutral-900 rounded-lg border border-neutral-200 dark:border-neutral-800">
           {currentQuestion ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 bg-neutral-50 px-5 py-3 dark:border-neutral-800 dark:bg-neutral-950">
@@ -701,7 +701,7 @@ export function StudentExamPage() {
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
+              <div className="p-4 sm:p-6 space-y-5">
                 <div
                   lang={currentQuestion.language === 'hi' ? 'hi' : undefined}
                   className={`text-sm sm:text-base leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words ${
@@ -853,7 +853,7 @@ export function StudentExamPage() {
           className={`${
             mobilePaletteOpen
               ? 'fixed inset-y-0 right-0 z-50 flex w-80 max-w-[88vw] shadow-xl'
-              : 'hidden lg:flex lg:w-80 lg:m-3 lg:ml-0 lg:sticky lg:top-[108px] lg:max-h-[calc(100vh-132px)]'
+              : 'hidden lg:flex lg:w-80 lg:sticky lg:top-28 lg:max-h-[calc(100dvh-8rem)]'
           } shrink-0 rounded-none lg:rounded-lg border-l lg:border border-neutral-200 bg-white p-4 flex-col justify-between gap-4 dark:border-neutral-800 dark:bg-neutral-900`}
         >
           <div className="flex flex-col min-h-0 flex-1 space-y-4">

@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
-import { Pagination } from '../../components/ui/Pagination';
+import { DEFAULT_PAGE_SIZE, Pagination } from '../../components/ui/Pagination';
 import { CardSkeleton, TableSkeleton } from '../../components/ui/Skeleton';
 import { api } from '../../services/api';
 import { AdminDashboardData } from '../../types';
@@ -22,7 +22,7 @@ export function AdminDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actPage, setActPage] = useState(1);
-  const actLimit = 8;
+  const actLimit = DEFAULT_PAGE_SIZE;
 
   useEffect(() => {
     api

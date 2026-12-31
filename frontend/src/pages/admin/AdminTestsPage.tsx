@@ -15,7 +15,7 @@ import { AdminLayout } from '../../components/layout/AdminLayout';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { Pagination } from '../../components/ui/Pagination';
+import { DEFAULT_PAGE_SIZE, Pagination } from '../../components/ui/Pagination';
 import { TableSkeleton } from '../../components/ui/Skeleton';
 import { api, ApiError } from '../../services/api';
 import { useToast } from '../../contexts/ToastContext';
@@ -29,7 +29,7 @@ export function AdminTestsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
-  const limit = 8;
+  const limit = DEFAULT_PAGE_SIZE;
 
   const [deleteTarget, setDeleteTarget] = useState<MockTest | null>(null);
   const [editTarget, setEditTarget] = useState<MockTest | null>(null);

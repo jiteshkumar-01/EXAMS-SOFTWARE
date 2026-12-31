@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Medal, Search, Trophy } from 'lucide-react';
 import { StudentLayout } from '../../components/layout/StudentLayout';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { DEFAULT_PAGE_SIZE, Pagination } from '../../components/ui/Pagination';
 import { TableSkeleton } from '../../components/ui/Skeleton';
 import { api, ApiError } from '../../services/api';
 import { formatCountdown } from '../../utils/format';
@@ -44,7 +45,7 @@ export function StudentLeaderboardPage() {
     if (!id) return;
     setLoading(true);
     try {
-      const params = new URLSearchParams({ page: String(page), limit: '20' });
+      const params = new URLSearchParams({ page: String(page), limit: String(DEFAULT_PAGE_SIZE) });
       if (search.trim()) params.set('search', search.trim());
       const res = await api.get<LeaderboardResponse>(
         `/api/student/tests/${id}/leaderboard?${params.toString()}`
@@ -192,25 +193,14 @@ export function StudentLeaderboardPage() {
               </div>
             )}
 
-            {data.totalFiltered > data.limit && (
-              <div className="flex justify-end gap-2 text-xs">
-                <button
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => p - 1)}
-                  className="rounded border border-neutral-200 px-3 py-1 disabled:opacity-40 dark:border-neutral-800"
-                >
-                  Previous
-                </button>
-                <span className="py-1 font-mono">Page {page}</span>
-                <button
-                  disabled={page * data.limit >= data.totalFiltered}
-                  onClick={() => setPage((p) => p + 1)}
-                  className="rounded border border-neutral-200 px-3 py-1 disabled:opacity-40 dark:border-neutral-800"
-                >
-                  Next
-                </button>
-              </div>
-            )}
+            <Pagination
+              page={page}
+              limit={DEFAULT_PAGE_SIZE}
+              total={data.totalFiltered}
+              onPageChange={setPage}
+              itemLabel="participants"
+              className="rounded-lg border border-neutral-200 dark:border-neutral-800"
+            />
           </>
         ) : null}
       </div>

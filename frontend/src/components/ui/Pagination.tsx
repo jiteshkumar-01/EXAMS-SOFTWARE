@@ -9,7 +9,7 @@ export interface PaginationProps {
   className?: string;
 }
 
-export const DEFAULT_PAGE_SIZE = 8;
+export const DEFAULT_PAGE_SIZE = 9;
 
 export function Pagination({
   page,
@@ -19,7 +19,7 @@ export function Pagination({
   itemLabel = 'records',
   className = ''
 }: PaginationProps) {
-  // Hide pagination completely when all records fit on a single page (<= 8)
+  // Hide pagination completely when all records fit on a single page (<= 9)
   if (total <= limit) {
     return null;
   }

@@ -5,6 +5,8 @@ import { User } from '../models/User.js';
 import { Question, AnswerOption } from '../models/Question.js';
 import { TestAttempt, ITestAttempt, IAttemptResult, ISectionResult } from '../models/TestAttempt.js';
 import { StudentTestLock } from '../models/StudentTestLock.js';
+import { StudyTimetable } from '../models/StudyTimetable.js';
+import { StudentStudyProgress } from '../models/StudentStudyProgress.js';
 import { ViolationLog } from '../models/ViolationLog.js';
 import { AppError } from '../utils/errors.js';
 import { generateCode } from '../utils/auth.js';
@@ -57,16 +59,21 @@ export async function getStudentDashboard(req: AuthenticatedRequest, res: Respon
   const now = new Date();
   const studentId = req.user!.id;
 
-  const [tests, attempts, testLocks] = await Promise.all([
+  const [tests, attempts, testLocks, timetables, studyProgressDocs] = await Promise.all([
     Test.find({ status: { $in: ['published', 'active', 'scheduled'] } })
       .populate('categoryId', 'name slug')
       .sort({ createdAt: -1 })
       .lean(),
     TestAttempt.find({ studentId })
-      .populate('testId', 'title subject testCode durationMinutes examConfig pdf.pageCount')
+      .populate('testId', 'title subject testCode durationMinutes maxAttempts examConfig pdf.pageCount')
       .sort({ updatedAt: -1 })
       .lean(),
-    StudentTestLock.find({ studentId, locked: true }).lean()
+    StudentTestLock.find({ studentId, locked: true }).lean(),
+    StudyTimetable.find({ isPublished: true })
+      .select('title examCategory totalDays dailySchedules')
+      .sort({ updatedAt: -1 })
+      .lean(),
+    StudentStudyProgress.find({ studentId }).lean()
   ]);
 
   const lockByTest = new Map(testLocks.map((l) => [l.testId.toString(), l]));
@@ -82,16 +89,146 @@ export async function getStudentDashboard(req: AuthenticatedRequest, res: Respon
     .filter((t) => t.availableFrom && now < new Date(t.availableFrom))
     .map((t) => sanitizeTestForStudent(t));
 
+  const activeAttempts = attempts.filter((a) => a.status === 'in_progress');
+  const lockedAttempts = attempts.filter((a) => a.status === 'locked');
+  const completedAttempts = attempts.filter((a) => a.status === 'completed');
+
+  const uniqueAttemptedTestIds = new Set(
+    attempts.map((a) => {
+      const tid = a.testId as unknown as { _id?: { toString(): string } } | string;
+      return typeof tid === 'object' && tid?._id ? tid._id.toString() : String(tid);
+    })
+  );
+
+  // Compute real performance analytics from completed attempts with answer keys
+  const evaluatedCompleted = completedAttempts
+    .filter((a) => a.result?.hasAnswerKey && (a.result?.maxScore ?? 0) > 0)
+    .sort((a, b) => {
+      const ta = new Date(a.submittedAt || a.updatedAt).getTime();
+      const tb = new Date(b.submittedAt || b.updatedAt).getTime();
+      return ta - tb;
+    });
+
+  const scoreProgression = evaluatedCompleted.map((a) => {
+    const testObj = typeof a.testId === 'object' && a.testId !== null
+      ? (a.testId as unknown as { title?: string; subject?: string })
+      : null;
+    const score = a.result!.totalScore;
+    const maxScore = a.result!.maxScore;
+    const percentage = Math.round(((score / maxScore) * 100 + Number.EPSILON) * 100) / 100;
+    return {
+      attemptId: a._id,
+      attemptCode: a.attemptCode,
+      testTitle: testObj?.title || 'Mock Test',
+      subject: testObj?.subject || 'General',
+      submittedAt: a.submittedAt || a.updatedAt,
+      score,
+      maxScore,
+      percentage,
+      accuracyPercent: a.result!.accuracyPercent
+    };
+  });
+
+  const avgScorePercent =
+    scoreProgression.length > 0
+      ? Math.round(
+          (scoreProgression.reduce((acc, s) => acc + s.percentage, 0) / scoreProgression.length +
+            Number.EPSILON) *
+            100
+        ) / 100
+      : null;
+
+  const bestScorePercent =
+    scoreProgression.length > 0
+      ? Math.max(...scoreProgression.map((s) => s.percentage))
+      : null;
+
+  // Subject-wise performance aggregation across all evaluated attempts
+  const subjectAgg = new Map<
+    string,
+    { subject: string; total: number; attempted: number; correct: number; incorrect: number; score: number; maxScore: number }
+  >();
+  for (const a of evaluatedCompleted) {
+    for (const sec of a.result?.sectionWise || []) {
+      const cur = subjectAgg.get(sec.section) || {
+        subject: sec.section,
+        total: 0,
+        attempted: 0,
+        correct: 0,
+        incorrect: 0,
+        score: 0,
+        maxScore: 0
+      };
+      cur.total += sec.total;
+      cur.attempted += sec.attempted;
+      cur.correct += sec.correct;
+      cur.incorrect += sec.incorrect;
+      cur.score += sec.score;
+      cur.maxScore += sec.maxScore;
+      subjectAgg.set(sec.section, cur);
+    }
+  }
+
+  const subjectPerformance = Array.from(subjectAgg.values()).map((s) => ({
+    ...s,
+    accuracyPercent: s.attempted > 0 ? Math.round((s.correct / s.attempted) * 1000) / 10 : 0,
+    scorePercent: s.maxScore > 0 ? Math.round((s.score / s.maxScore) * 1000) / 10 : 0
+  }));
+
+  // Study Progress from published StudyTimetables + StudentStudyProgress
+  const progressMap = new Map(studyProgressDocs.map((p) => [p.timetableId.toString(), p]));
+  let totalStudyTasks = 0;
+  let completedStudyTasks = 0;
+  const timetableSummaries = timetables.map((tt) => {
+    const taskCount = (tt.dailySchedules || []).reduce(
+      (sum, d) => sum + (d.tasks?.length || 0),
+      0
+    );
+    const prog = progressMap.get(tt._id.toString());
+    const doneCount = prog?.completedTasks?.length || 0;
+    totalStudyTasks += taskCount;
+    completedStudyTasks += Math.min(doneCount, taskCount);
+    return {
+      _id: tt._id,
+      title: tt.title,
+      examCategory: tt.examCategory,
+      totalDays: tt.totalDays,
+      totalTasks: taskCount,
+      completedTasks: Math.min(doneCount, taskCount),
+      percent: taskCount > 0 ? Math.round((Math.min(doneCount, taskCount) / taskCount) * 100) : 0
+    };
+  });
+
   res.json({
     success: true,
     data: {
       availableTests,
       upcomingTests,
-      activeAttempts: attempts.filter((a) => a.status === 'in_progress'),
-      lockedAttempts: attempts.filter((a) => a.status === 'locked'),
-      completedAttempts: attempts.filter((a) => a.status === 'completed'),
+      activeAttempts,
+      lockedAttempts,
+      completedAttempts,
       attemptHistory: attempts,
-      performanceLocks: testLocks
+      performanceLocks: testLocks,
+      stats: {
+        totalMockTests: tests.length,
+        availableMockTests: availableTests.length,
+        testsAttempted: uniqueAttemptedTestIds.size,
+        totalAttempts: attempts.length,
+        testsCompleted: completedAttempts.length,
+        averageScorePercent: avgScorePercent,
+        bestScorePercent: bestScorePercent,
+        lockedMockTests: testLocks.length
+      },
+      scoreProgression,
+      subjectPerformance,
+      studyProgress: {
+        totalTimetables: timetables.length,
+        totalTasks: totalStudyTasks,
+        completedTasks: completedStudyTasks,
+        percent:
+          totalStudyTasks > 0 ? Math.round((completedStudyTasks / totalStudyTasks) * 100) : 0,
+        timetables: timetableSummaries.slice(0, 3)
+      }
     }
   });
 }
@@ -868,7 +1005,7 @@ export async function getTestLeaderboard(req: AuthenticatedRequest, res: Respons
     throw new AppError('Leaderboard will be available once results are released.', 403, 'RESULTS_NOT_RELEASED');
   }
 
-  const { search = '', page = '1', limit = '20' } = req.query as {
+  const { search = '', page = '1', limit = '9' } = req.query as {
     search?: string;
     page?: string;
     limit?: string;
@@ -882,7 +1019,7 @@ export async function getTestLeaderboard(req: AuthenticatedRequest, res: Respons
   }
 
   const pageNum = Math.max(1, Number(page) || 1);
-  const limitNum = Math.max(1, Math.min(100, Number(limit) || 20));
+  const limitNum = Math.max(1, Math.min(100, Number(limit) || 9));
   const start = (pageNum - 1) * limitNum;
   const paginated = filtered.slice(start, start + limitNum);
 

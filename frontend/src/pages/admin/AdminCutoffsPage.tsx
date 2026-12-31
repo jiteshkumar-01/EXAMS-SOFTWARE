@@ -19,7 +19,7 @@ import { AdminLayout } from '../../components/layout/AdminLayout';
 import { Badge } from '../../components/ui/Badge';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { Pagination } from '../../components/ui/Pagination';
+import { DEFAULT_PAGE_SIZE, Pagination } from '../../components/ui/Pagination';
 import { PdfViewerModal } from '../../components/ui/PdfViewerModal';
 import { TableSkeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../contexts/ToastContext';
@@ -68,7 +68,7 @@ export function AdminCutoffsPage() {
   const [docs, setDocs] = useState<CutoffDocument[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
-  const limit = 8;
+  const limit = DEFAULT_PAGE_SIZE;
 
   const pagedDocs = useMemo(
     () => docs.slice((page - 1) * limit, page * limit),
