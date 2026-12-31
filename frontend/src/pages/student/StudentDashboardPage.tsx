@@ -13,6 +13,7 @@ import {
 import { StudentLayout } from '../../components/layout/StudentLayout';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { Pagination } from '../../components/ui/Pagination';
 import { CardSkeleton } from '../../components/ui/Skeleton';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -32,7 +33,7 @@ export function StudentDashboardPage() {
   const [subjectFilter, setSubjectFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [startingId, setStartingId] = useState<string | null>(null);
-  const TESTS_PER_PAGE = 6;
+  const TESTS_PER_PAGE = 8;
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -207,9 +208,11 @@ export function StudentDashboardPage() {
               {paginatedTests.map((test) => {
               const maxAttempts = test.maxAttempts || 1;
               const attemptsUsed = test.attemptsUsed ?? 0;
-              const attemptsRemaining =
-                test.attemptsRemaining ?? Math.max(0, maxAttempts - attemptsUsed);
-              const exhausted = attemptsUsed >= maxAttempts && !test.activeAttempt;
+              const isPerfLocked = Boolean(test.performanceLock?.locked);
+              const attemptsRemaining = isPerfLocked
+                ? 0
+                : test.attemptsRemaining ?? Math.max(0, maxAttempts - attemptsUsed);
+              const exhausted = !isPerfLocked && attemptsUsed >= maxAttempts && !test.activeAttempt;
               const isLocked = test.activeAttempt?.status === 'locked';
               const isInProgress = test.activeAttempt?.status === 'in_progress';
 
@@ -223,7 +226,9 @@ export function StudentDashboardPage() {
                       <span className="max-w-[65%] truncate rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
                         {test.subject}
                       </span>
-                      {isLocked ? (
+                      {isPerfLocked ? (
+                        <Badge variant="amber">Locked – Score Above 60%</Badge>
+                      ) : isLocked ? (
                         <Badge variant="red">Locked</Badge>
                       ) : isInProgress ? (
                         <Badge variant="orange">In Progress</Badge>
@@ -296,7 +301,12 @@ export function StudentDashboardPage() {
                   </div>
 
                   <div className="mt-4 pt-2">
-                    {isLocked ? (
+                    {isPerfLocked ? (
+                      <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-center text-[11px] font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                        <Lock className="inline h-3.5 w-3.5 mr-1" />
+                        Mock Test Locked ({test.performanceLock!.percentage}% scored)
+                      </div>
+                    ) : isLocked ? (
                       <button
                         onClick={() => navigate(`/student/exam/${test.activeAttempt!._id}`)}
                         className="w-full rounded-md border border-red-200 bg-red-50 py-2.5 text-xs font-medium text-red-700 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
@@ -335,40 +345,14 @@ export function StudentDashboardPage() {
             })}
             </div>
 
-            {/* Pagination Controls */}
-            {filteredTests.length > TESTS_PER_PAGE && (
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-lg border border-neutral-200 bg-white px-4 py-3 text-xs dark:border-neutral-800 dark:bg-neutral-900">
-                <span className="text-neutral-500 dark:text-neutral-400">
-                  Showing {(safePage - 1) * TESTS_PER_PAGE + 1}–
-                  {Math.min(safePage * TESTS_PER_PAGE, filteredTests.length)} of{' '}
-                  <strong className="text-neutral-900 dark:text-neutral-100">
-                    {filteredTests.length}
-                  </strong>{' '}
-                  mock tests
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={safePage <= 1}
-                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                    className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
-                  >
-                    Previous
-                  </button>
-                  <span className="px-2 font-mono font-semibold text-neutral-800 dark:text-neutral-200">
-                    Page {safePage} of {totalPages}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={safePage >= totalPages}
-                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                    className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 font-medium text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-45 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
-                  >
-                    Next
-                  </button>
-                </div>
-              </div>
-            )}
+            <Pagination
+              page={safePage}
+              limit={TESTS_PER_PAGE}
+              total={filteredTests.length}
+              onPageChange={setCurrentPage}
+              itemLabel="mock tests"
+              className="rounded-lg border border-neutral-200 dark:border-neutral-800"
+            />
           </>
         )}
       </div>

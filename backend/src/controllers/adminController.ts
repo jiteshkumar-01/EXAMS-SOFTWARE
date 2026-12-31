@@ -6,6 +6,7 @@ import { Test } from '../models/Test.js';
 import { TestAttempt } from '../models/TestAttempt.js';
 import { ViolationLog } from '../models/ViolationLog.js';
 import { AdminAuditLog } from '../models/AdminAuditLog.js';
+import { StudentTestLock } from '../models/StudentTestLock.js';
 import { AppError } from '../utils/errors.js';
 import { adminResetPasswordSchema, adminUnlockSchema } from '../validators/schemas.js';
 import { computeRemainingSeconds } from '../services/attemptService.js';
@@ -249,6 +250,51 @@ export async function getLockedAttempts(_req: AuthenticatedRequest, res: Respons
     .lean();
 
   res.json({ success: true, data: locked });
+}
+
+export async function getPerformanceLocks(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const { search = '', page: rawPage, limit: rawLimit } = req.query as {
+    search?: string;
+    page?: string;
+    limit?: string;
+  };
+
+  const locks = await StudentTestLock.find({ locked: true })
+    .populate('studentId', 'name email studentCode')
+    .populate('testId', 'title subject testCode maxAttempts')
+    .sort({ lockedAt: -1 })
+    .lean();
+
+  const q = search.trim().toLowerCase();
+  const filtered = q
+    ? locks.filter((l) => {
+        const s = l.studentId as unknown as { name?: string; email?: string; studentCode?: string } | null;
+        const t = l.testId as unknown as { title?: string; testCode?: string } | null;
+        const hay = `${s?.name || ''} ${s?.email || ''} ${s?.studentCode || ''} ${t?.title || ''} ${t?.testCode || ''}`.toLowerCase();
+        return hay.includes(q);
+      })
+    : locks;
+
+  if (rawPage !== undefined || rawLimit !== undefined) {
+    const page = Math.max(1, Number(rawPage) || 1);
+    const limit = Math.min(100, Math.max(1, Number(rawLimit) || 10));
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const start = (page - 1) * limit;
+    res.json({
+      success: true,
+      data: {
+        items: filtered.slice(start, start + limit),
+        total,
+        page,
+        limit,
+        totalPages
+      }
+    });
+    return;
+  }
+
+  res.json({ success: true, data: filtered });
 }
 
 export async function getAttemptDetails(req: AuthenticatedRequest, res: Response): Promise<void> {

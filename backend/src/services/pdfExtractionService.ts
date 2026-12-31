@@ -1,7 +1,14 @@
+import { createRequire } from 'module';
+import path from 'path';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { createWorker } from 'tesseract.js';
 import { AnswerOption, ExtractionStatus, QuestionType } from '../models/Question.js';
 import { detectCorruptedDevanagari, normalizeDevanagariText } from '../utils/unicode.js';
+
+const require = createRequire(import.meta.url);
+const pdfjsRoot = path.dirname(require.resolve('pdfjs-dist/package.json'));
+const CMAP_URL = path.join(pdfjsRoot, 'cmaps') + path.sep;
+const STANDARD_FONT_DATA_URL = path.join(pdfjsRoot, 'standard_fonts') + path.sep;
 
 export interface ExtractedQuestionCandidate {
   questionNumber: number;
@@ -99,46 +106,137 @@ export function detectMetadataContamination(text: string): boolean {
   return patterns.some((p) => p.test(text));
 }
 
+const SECTION_ALIASES: Array<{ canonical: string; patterns: RegExp[] }> = [
+  {
+    canonical: 'General Intelligence & Reasoning',
+    patterns: [
+      /\bgeneral\s+intelligence\s*(?:&|and)?\s*reasoning\b/i,
+      /\bgeneral\s+intelligence\b/i,
+      /\blogical\s+reasoning\b/i,
+      /\breasoning\b/i,
+      /सामान्य\s*बुद्धिमत्ता\s*(?:एवं|और|तथा)?\s*तर्कशक्ति/,
+      /तर्कशक्ति/
+    ]
+  },
+  {
+    canonical: 'General Knowledge & General Awareness',
+    patterns: [
+      /\bgeneral\s+knowledge\s*(?:&|and)?\s*general\s+awareness\b/i,
+      /\bgeneral\s+awareness\b/i,
+      /\bgeneral\s+knowledge\b/i,
+      /\bg\.?\s*k\.?\s*(?:&|and)\s*g\.?\s*a\.?\b/i,
+      /सामान्य\s*ज्ञान\s*(?:एवं|और|तथा)?\s*सामान्य\s*जागरूकता/,
+      /सामान्य\s*ज्ञान/
+    ]
+  },
+  {
+    canonical: 'Elementary Mathematics',
+    patterns: [
+      /\belementary\s+math(?:ematics|s)?\b/i,
+      /\bquantitative\s+aptitude\b/i,
+      /\bmathematics\b/i,
+      /प्रारंभिक\s*गणित/,
+      /गणित/
+    ]
+  },
+  {
+    canonical: 'Hindi',
+    patterns: [
+      /\bgeneral\s+hindi\b/i,
+      /\bhindi\s+comprehension\b/i,
+      /\bhindi\s+language\b/i,
+      /\bhindi\b/i,
+      /सामान्य\s*हिन्दी/,
+      /सामान्य\s*हिंदी/,
+      /हिन्दी/,
+      /हिंदी/
+    ]
+  }
+];
+
+function canonicalizeSectionName(raw: string): string {
+  const cleaned = raw
+    .replace(/^(?:section|part|subject|भाग|खंड)\s*[-–:\s]*[A-Z0-9IVXअ-द]*\s*[-–:\s]*/i, '')
+    .replace(/\|.*$/, '')
+    .replace(/\((?:Q\.?\s*\d+[^)]*|\d+\s*Qs?[^)]*)\)\s*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const target = cleaned || raw.trim();
+  for (const entry of SECTION_ALIASES) {
+    if (entry.patterns.some((p) => p.test(target) || p.test(raw))) {
+      return entry.canonical;
+    }
+  }
+  return target;
+}
+
 function isSectionHeader(line: string): string | null {
   const trimmed = line.trim();
-  if (trimmed.length < 4 || trimmed.length > 110) return null;
+  if (trimmed.length < 4 || trimmed.length > 120) return null;
   if (/^section-wise\b/i.test(trimmed)) return null;
+  if (/^\d{1,3}\s*[.)]/.test(trimmed) || /^(?:Q\.?\s*|Question\s+|प्रश्न\s*)\d+/i.test(trimmed)) {
+    return null;
+  }
 
-  // Match "SECTION: GENERAL AWARENESS | Q1–40 | 40 marks" -> "GENERAL AWARENESS"
-  const pipeSection = /^(?:section|part|भाग|खंड)\s*[:\-–]\s*([^|]+)(?:\|.*)?$/i.exec(trimmed);
+  // Match "SECTION: GENERAL AWARENESS | Q1–40 | 40 marks" or "Part A: General Intelligence & Reasoning"
+  const pipeSection = /^(?:section|part|subject|भाग|खंड)\s*(?:[A-D0-9IVXअ-द]+)?\s*[:\-–]\s*([^|]+)(?:\|.*)?$/i.exec(trimmed);
   if (pipeSection) {
-    return pipeSection[1].replace(/\s+/g, ' ').trim();
+    return canonicalizeSectionName(pipeSection[1]);
   }
 
   const sectionRegex =
     /^(?:section|part|भाग|खंड)\s*[-–:]?\s*([A-Z0-9IVX]+)?(?:\s*[-–:]\s*(.+))?$/i;
   const m = sectionRegex.exec(trimmed);
-  if (m) {
-    return trimmed;
+  if (m && (m[1] || m[2])) {
+    return canonicalizeSectionName(m[2] ? m[2] : trimmed);
   }
 
-  const knownSubjects = [
-    'general intelligence',
-    'general awareness',
-    'quantitative aptitude',
+  // Direct match against known SSC GD and general exam section headings (standalone line)
+  const withoutParens = trimmed
+    .replace(/\((?:Q\.?\s*\d+[^)]*|\d+\s*Qs?[^)]*|[^)]*marks[^)]*)\)/gi, '')
+    .replace(/[:\-–]\s*$/, '')
+    .trim();
+
+  for (const entry of SECTION_ALIASES) {
+    for (const p of entry.patterns) {
+      const m2 = p.exec(withoutParens);
+      if (m2 && m2[0].length >= withoutParens.length * 0.65) {
+        return entry.canonical;
+      }
+    }
+  }
+
+  const otherKnownSubjects = [
     'english comprehension',
     'english language',
-    'logical reasoning',
     'general science',
-    'mathematics',
-    'reasoning',
     'physics',
     'chemistry',
-    'computer science',
-    'सामान्य ज्ञान',
-    'गणित',
-    'तर्कशक्ति'
+    'computer science'
   ];
-  const lower = trimmed.toLowerCase();
-  if (knownSubjects.some((s) => lower === s || lower.startsWith(`${s} (`) || lower.startsWith(`${s}:`))) {
-    return trimmed;
+  const lower = withoutParens.toLowerCase();
+  if (otherKnownSubjects.some((s) => lower === s || lower.startsWith(`${s} (`) || lower.startsWith(`${s}:`))) {
+    return withoutParens;
   }
   return null;
+}
+
+function splitTrailingSectionHeading(line: string): { cleanLine: string; nextSection: string | null } {
+  const trailingPatterns = [
+    /\s+((?:PART|SECTION|SUBJECT)\s*[A-D0-9IVX]*\s*[:\-–]?\s*(?:GENERAL\s+INTELLIGENCE\s*(?:&|AND)?\s*REASONING|GENERAL\s+KNOWLEDGE\s*(?:&|AND)?\s*GENERAL\s+AWARENESS|ELEMENTARY\s+MATHEMATICS|GENERAL\s+HINDI|HINDI|ENGLISH\s+COMPREHENSION))$/i,
+    /\s+(GENERAL\s+INTELLIGENCE\s*(?:&|AND)?\s*REASONING|GENERAL\s+KNOWLEDGE\s*(?:&|AND)?\s*GENERAL\s+AWARENESS|ELEMENTARY\s+MATHEMATICS|GENERAL\s+HINDI|सामान्य\s*बुद्धिमत्ता\s*(?:एवं|और)?\s*तर्कशक्ति|सामान्य\s*ज्ञान\s*(?:एवं|और)?\s*सामान्य\s*जागरूकता|प्रारंभिक\s*गणित|सामान्य\s*हिन्दी)$/i
+  ];
+  for (const p of trailingPatterns) {
+    const m = p.exec(line);
+    if (m && m.index > 0) {
+      return {
+        cleanLine: line.slice(0, m.index).trim(),
+        nextSection: canonicalizeSectionName(m[1])
+      };
+    }
+  }
+  return { cleanLine: line, nextSection: null };
 }
 
 function isSummaryOrSyllabusLine(line: string): boolean {
@@ -264,6 +362,9 @@ export { detectCorruptedDevanagari };
 export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<ExtractionReport> {
   const loadingTask = pdfjsLib.getDocument({
     data: new Uint8Array(buffer),
+    cMapUrl: CMAP_URL,
+    cMapPacked: true,
+    standardFontDataUrl: STANDARD_FONT_DATA_URL,
     useSystemFonts: true,
     disableFontFace: true
   });
@@ -420,11 +521,16 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
       for (const r of corruption.reasons) {
         if (!current.extraction.flags.includes(r)) current.extraction.flags.push(r);
       }
-      if (!current.extraction.flags.includes('OCR_VERIFICATION_REQUIRED')) {
-        current.extraction.flags.push('OCR_VERIFICATION_REQUIRED');
+      if (!current.extraction.flags.includes('HINDI_TEXT_CORRUPTED')) {
+        current.extraction.flags.push('HINDI_TEXT_CORRUPTED');
       }
       current.extraction.confidence = Math.min(current.extraction.confidence, 0.35);
       current.extraction.status = 'ocr_required';
+    }
+
+    // Never auto-verify extracted questions just because extraction completed
+    if (current.extraction.status === 'verified') {
+      current.extraction.status = 'needs_review';
     }
 
     current.questionText = normalizeDevanagariText(current.questionText);
@@ -496,6 +602,7 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
 
       if (qHit && !isLikelyWrappedNumberInStem) {
         finalizeCurrent();
+        const { cleanLine: cleanQText, nextSection: trailingSec } = splitTrailingSectionHeading(qHit.text);
         const flags: string[] = [];
         if (pageObj.hasImages) {
           flags.push('IMAGE_DETECTED_ON_PAGE');
@@ -503,7 +610,7 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
         current = {
           questionNumber: qHit.num,
           section: currentSection,
-          questionText: qHit.text,
+          questionText: cleanQText,
           options: { A: '', B: '', C: '', D: '' },
           correctAnswer: null,
           acceptedAnswers: [],
@@ -514,14 +621,17 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
           questionType: pageObj.hasImages ? 'image_mcq' : 'mcq',
           displayOrder: questions.length + 1,
           extraction: {
-            confidence: pageObj.hasImages ? 0.8 : 0.95,
+            confidence: pageObj.hasImages ? 0.8 : 0.9,
             answerConfidence: 0,
-            status: pageObj.hasImages ? 'needs_review' : 'verified',
+            status: 'needs_review',
             flags,
             sourcePage: pageObj.page
           }
         };
         activeOption = null;
+        if (trailingSec) {
+          currentSection = trailingSec;
+        }
         continue;
       }
 
@@ -543,11 +653,21 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
         continue;
       }
 
+      // Check for trailing section heading appended to a question/option line
+      const { cleanLine, nextSection } = splitTrailingSectionHeading(line);
+
       // Continuation of previous option or question stem
-      if (activeOption) {
-        current.options[activeOption] = `${current.options[activeOption]} ${line}`.trim();
-      } else {
-        current.questionText = `${current.questionText} ${line}`.trim();
+      if (cleanLine) {
+        if (activeOption) {
+          current.options[activeOption] = `${current.options[activeOption]} ${cleanLine}`.trim();
+        } else {
+          current.questionText = `${current.questionText} ${cleanLine}`.trim();
+        }
+      }
+
+      if (nextSection) {
+        finalizeCurrent();
+        currentSection = nextSection;
       }
     }
   }
@@ -638,7 +758,14 @@ export async function parseAnswerKeyDetailed(
   if (typeof input === 'string') {
     text = input;
   } else {
-    const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(input), disableFontFace: true });
+    const loadingTask = pdfjsLib.getDocument({
+      data: new Uint8Array(input),
+      cMapUrl: CMAP_URL,
+      cMapPacked: true,
+      standardFontDataUrl: STANDARD_FONT_DATA_URL,
+      useSystemFonts: true,
+      disableFontFace: true
+    });
     const doc = await loadingTask.promise;
     for (let p = 1; p <= doc.numPages; p++) {
       const page = await doc.getPage(p);

@@ -16,6 +16,16 @@ import {
 import { extractQuestionsFromPdfBuffer, parseAnswerKeyDetailed } from '../services/pdfExtractionService.js';
 import { createTestSchema, publishTestSchema, updateTestSchema } from '../validators/schemas.js';
 
+import { generateSscGdTemplatePdf } from '../services/templateService.js';
+
+export async function downloadSscGdTemplatePdf(_req: AuthenticatedRequest, res: Response): Promise<void> {
+  const buffer = await generateSscGdTemplatePdf();
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', 'attachment; filename="SSC-GD-Mock-Test-Template.pdf"');
+  res.setHeader('Content-Length', String(buffer.length));
+  res.send(buffer);
+}
+
 export async function listCategories(_req: AuthenticatedRequest, res: Response): Promise<void> {
   const categories = await TestCategory.find({ isActive: true }).sort({ name: 1 }).lean();
   res.json({ success: true, data: categories });
@@ -369,14 +379,28 @@ export async function publishTest(req: AuthenticatedRequest, res: Response): Pro
       );
     }
 
-    const unverifiedCritical = await Question.countDocuments({
-      testId: test._id,
-      'extraction.status': { $in: ['flagged', 'needs_review'] }
-    });
+    const allActiveQuestions = await Question.find({ testId: test._id, isExcluded: { $ne: true } }).lean();
+    const { detectCorruptedDevanagari } = await import('../utils/unicode.js');
+    const corruptedCount = allActiveQuestions.filter((q) => {
+      const combined = `${q.questionText} ${q.options?.A || ''} ${q.options?.B || ''} ${q.options?.C || ''} ${q.options?.D || ''}`;
+      return detectCorruptedDevanagari(combined).corrupted;
+    }).length;
+
+    if (corruptedCount > 0) {
+      throw new AppError(
+        `${corruptedCount} question(s) have corrupted Hindi text or legacy font encoding. Fix or exclude them in Extraction Studio before publishing.`,
+        400,
+        'CORRUPTED_QUESTIONS_BLOCKED'
+      );
+    }
+
+    const unverifiedCritical = allActiveQuestions.filter((q) =>
+      ['flagged', 'needs_review', 'ocr_required'].includes(q.extraction?.status || '')
+    ).length;
 
     if (unverifiedCritical > 0 && req.body?.confirmVerified !== true) {
       throw new AppError(
-        `${unverifiedCritical} question(s) still require review or have missing options/OCR flags. Please review them in the Extraction Studio before publishing.`,
+        `${unverifiedCritical} question(s) still require review or verification. Please review them in Extraction Studio before publishing.`,
         400,
         'QUALITY_CHECK_FAILED'
       );

@@ -50,20 +50,39 @@ export function formatDuration(totalSeconds: number): string {
   return `${secs}s`;
 }
 
+const DEV_CONSONANT = '[\u0915-\u0939\u0958-\u095F]\u093C?';
+const DEV_CLUSTER = `${DEV_CONSONANT}(?:\u094D${DEV_CONSONANT})*`;
+const REORDERED_I_PREFIX =
+  '(^|[\\s(\\[\\]"\'“‘’—–\\-.,;:!?।॥\u0904-\u0914\u093E-\u094C\u094F\u0962-\u0963\u0901-\u0903])';
+const REORDERED_I_REGEX = new RegExp(`${REORDERED_I_PREFIX}\u093F[ \\t]*(${DEV_CLUSTER})`, 'g');
+
 export function normalizeDevanagariText(text?: string | null): string {
   if (!text) return '';
   let out = String(text);
 
   // Repair UTF-8-as-Latin1 mojibake if detected
-  if (!/[\u0900-\u097F]/.test(out) && /(?:à¤|à¥|Ã[\u0080-\u00BF]|Â[\u0080-\u00BF])/.test(out)) {
-    try {
-      const bytes = Uint8Array.from(out, (ch) => ch.charCodeAt(0) & 0xff);
-      const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-      if (/[\u0900-\u097F]/.test(decoded) && !decoded.includes('\uFFFD')) {
-        out = decoded;
+  if (/(?:à¤|à¥|Ã[\u0080-\u00BF]|Â[\u0080-\u00BF])/.test(out)) {
+    if (!/[\u0900-\u097F]/.test(out)) {
+      try {
+        const bytes = Uint8Array.from(out, (ch) => ch.charCodeAt(0) & 0xff);
+        const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        if (/[\u0900-\u097F]/.test(decoded) && !decoded.includes('\uFFFD')) {
+          out = decoded;
+        }
+      } catch {
+        // Keep original if not valid UTF-8 sequence
       }
-    } catch {
-      // Keep original if not valid UTF-8 sequence
+    } else {
+      out = out.replace(/(?:(?:à¤.|à¥.|Ã[\u0080-\u00BF]|Â[\u0080-\u00BF])+)/g, (seg) => {
+        try {
+          const bytes = Uint8Array.from(seg, (ch) => ch.charCodeAt(0) & 0xff);
+          const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+          if (!decoded.includes('\uFFFD')) return decoded;
+        } catch {
+          // Keep original
+        }
+        return seg;
+      });
     }
   }
 
@@ -91,5 +110,24 @@ export function normalizeDevanagariText(text?: string | null): string {
     .normalize('NFC')
     .replace(/([\u0900-\u097F])[ \t]+([\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963]+)/g, '$1$2')
     .replace(/\u094D[ \t]+([\u0915-\u0939\u0958-\u095F])/g, '\u094D$1')
-    .replace(/(^|\s)\u093F\s*([\u0915-\u0939\u0958-\u095F])/g, '$1$2\u093F');
+    .replace(REORDERED_I_REGEX, '$1$2\u093F');
+}
+
+export function detectCorruptedDevanagari(text: string): { corrupted: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+  if (!text) return { corrupted: false, reasons };
+  const normalized = text.normalize('NFC');
+  if (/\uFFFD/.test(normalized) || /[\uE000-\uF8FF]/.test(normalized)) {
+    reasons.push('BROKEN_UNICODE_GLYPHS');
+  }
+  if (/(?:à¤|à¥|Ã[\u0080-\u00BF]|Â[\u0080-\u00BF])/.test(normalized)) {
+    reasons.push('UTF8_MOJIBAKE');
+  }
+  if (/(?:^|\s)[\u093E-\u094F\u0901-\u0903\u0951-\u0957\u0962-\u0963]/.test(normalized)) {
+    reasons.push('MISPLACED_DEVANAGARI_MATRA');
+  }
+  if (/\u094D\u094D|\u094D[\u093E-\u094C]|[\u093E-\u094C][\u093E-\u094C]/.test(normalized)) {
+    reasons.push('BROKEN_DEVANAGARI_MATRA_SEQUENCE');
+  }
+  return { corrupted: reasons.length > 0, reasons };
 }

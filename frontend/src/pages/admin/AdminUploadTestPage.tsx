@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FileText, ShieldAlert, UploadCloud, X } from 'lucide-react';
+import { Download, FileText, ShieldAlert, UploadCloud, X } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { AdminLayout } from '../../components/layout/AdminLayout';
@@ -137,9 +137,19 @@ export function AdminUploadTestPage() {
           <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
             Create Mock Test from PDF
           </h2>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-neutral-500 dark:text-neutral-400">
             Upload your original question paper PDF. Metadata and page count are extracted automatically.
           </p>
+          <a
+            href="/api/admin/tests/template/ssc-gd-pdf"
+            download="SSC-GD-Mock-Test-Template.pdf"
+            className="inline-flex items-center gap-1.5 rounded-md border border-brand-300 bg-brand-50 px-3 py-1.5 text-xs font-medium text-brand-700 hover:bg-brand-100 dark:border-brand-800 dark:bg-brand-950/40 dark:text-brand-300"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download SSC GD PDF Template
+          </a>
         </div>
 
         {/* Dropzone */}

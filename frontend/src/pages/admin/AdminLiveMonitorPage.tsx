@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { io } from 'socket.io-client';
 import { Activity, Lock, Maximize2, Radio, ShieldAlert } from 'lucide-react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { Pagination } from '../../components/ui/Pagination';
 import { api } from '../../services/api';
 import { TestAttempt } from '../../types';
 import { formatCountdown } from '../../utils/format';
@@ -32,6 +33,8 @@ export function AdminLiveMonitorPage() {
   const [sessions, setSessions] = useState<Map<string, LiveSessionRow>>(new Map());
   const [events, setEvents] = useState<LiveEvent[]>([]);
   const [connected, setConnected] = useState(false);
+  const [page, setPage] = useState(1);
+  const limit = 8;
 
   useEffect(() => {
     // Load initial active & locked attempts
@@ -187,6 +190,10 @@ export function AdminLiveMonitorPage() {
   }, []);
 
   const rows = Array.from(sessions.values());
+  const pagedRows = useMemo(
+    () => rows.slice((page - 1) * limit, page * limit),
+    [rows, page, limit]
+  );
 
   return (
     <AdminLayout title="Live Examination Monitor">
@@ -228,7 +235,7 @@ export function AdminLiveMonitorPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                    {rows.map((r) => (
+                    {pagedRows.map((r) => (
                       <tr key={r.attemptId}>
                         <td className="px-4 py-3">
                           <p className="font-medium">{r.studentName}</p>
@@ -258,6 +265,13 @@ export function AdminLiveMonitorPage() {
                     ))}
                   </tbody>
                 </table>
+                <Pagination
+                  page={page}
+                  limit={limit}
+                  total={rows.length}
+                  onPageChange={setPage}
+                  itemLabel="active sessions"
+                />
               </div>
             )}
           </div>

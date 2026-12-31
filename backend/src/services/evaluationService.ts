@@ -1,6 +1,7 @@
 import { Question } from '../models/Question.js';
 import { ITest, Test } from '../models/Test.js';
 import { IAttemptResult, ISectionResult, ITestAttempt, TestAttempt } from '../models/TestAttempt.js';
+import { StudentTestLock } from '../models/StudentTestLock.js';
 
 function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -146,6 +147,37 @@ export async function evaluateAttempt(
   };
 
   attempt.result = result;
+
+  // Priority 10: Permanently lock this mock test for the student if score > 60% (strictly greater than 60%)
+  if (result.hasAnswerKey && result.maxScore > 0) {
+    const rawPercentage = (result.totalScore / result.maxScore) * 100;
+    const percentage = Math.round((rawPercentage + Number.EPSILON) * 100) / 100;
+    if (rawPercentage > 60) {
+      const attemptsUsed = await TestAttempt.countDocuments({
+        studentId: attempt.studentId,
+        testId: attempt.testId
+      });
+      await StudentTestLock.findOneAndUpdate(
+        { studentId: attempt.studentId, testId: attempt.testId },
+        {
+          $set: {
+            attemptId: attempt._id,
+            bestScore: result.totalScore,
+            maxScore: result.maxScore,
+            percentage,
+            attemptsUsed: Math.max(1, attemptsUsed),
+            locked: true,
+            lockReason: 'SCORE_ABOVE_60'
+          },
+          $setOnInsert: {
+            lockedAt: new Date()
+          }
+        },
+        { upsert: true, new: true }
+      );
+    }
+  }
+
   return result;
 }
 

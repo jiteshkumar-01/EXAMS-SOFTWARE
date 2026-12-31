@@ -7,6 +7,7 @@ import {
   Clock,
   FileText,
   Layers,
+  Lock,
   Play,
   ShieldAlert,
   ShieldCheck
@@ -27,6 +28,7 @@ export function StudentInstructionsPage() {
   const [attemptsUsed, setAttemptsUsed] = useState(0);
   const [attemptsRemaining, setAttemptsRemaining] = useState(0);
   const [maxAttempts, setMaxAttempts] = useState(1);
+  const [performanceLock, setPerformanceLock] = useState<MockTest['performanceLock']>(null);
   const [isAvailableNow, setIsAvailableNow] = useState(false);
   const [loading, setLoading] = useState(true);
   const [accepted, setAccepted] = useState(false);
@@ -41,6 +43,7 @@ export function StudentInstructionsPage() {
         attemptsUsed?: number;
         attemptsRemaining?: number;
         maxAttempts?: number;
+        performanceLock?: MockTest['performanceLock'];
         isAvailableNow: boolean;
       }>(`/api/student/tests/${id}`)
       .then((res) => {
@@ -50,7 +53,8 @@ export function StudentInstructionsPage() {
         const used = res.attemptsUsed ?? res.attempts.length;
         setMaxAttempts(maxAtt);
         setAttemptsUsed(used);
-        setAttemptsRemaining(res.attemptsRemaining ?? Math.max(0, maxAtt - used));
+        setPerformanceLock(res.performanceLock || null);
+        setAttemptsRemaining(res.performanceLock ? 0 : (res.attemptsRemaining ?? Math.max(0, maxAtt - used)));
         setIsAvailableNow(res.isAvailableNow);
       })
       .catch((err) => {
@@ -93,7 +97,8 @@ export function StudentInstructionsPage() {
   const totalQuestions = test.examConfig?.totalQuestions || 0;
   const totalMarks = test.examConfig?.totalMarks || 0;
   const sections = test.examConfig?.sections || [];
-  const attemptsExhausted = attemptsRemaining <= 0 && !activeAttempt;
+  const isPerformanceLocked = Boolean(performanceLock?.locked);
+  const attemptsExhausted = !isPerformanceLocked && attemptsRemaining <= 0 && !activeAttempt;
 
   return (
     <StudentLayout title="Pre-Exam Instructions">
@@ -285,6 +290,39 @@ export function StudentInstructionsPage() {
             </div>
           )}
 
+          {isPerformanceLocked && performanceLock && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 space-y-2 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+              <div className="flex items-center gap-2 font-semibold text-sm">
+                <Lock className="h-4 w-4 text-amber-600 shrink-0" />
+                Mock Test Locked
+              </div>
+              <p>
+                You have scored more than 60% in this mock test. As per the examination policy, this
+                mock test is now locked for you and cannot be attempted again.
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
+                <div>
+                  <span className="text-neutral-500 block">Mock Test</span>
+                  <span className="font-semibold">{test.title}</span>
+                </div>
+                <div>
+                  <span className="text-neutral-500 block">Final Percentage</span>
+                  <span className="font-mono font-semibold">{performanceLock.percentage}%</span>
+                </div>
+                <div>
+                  <span className="text-neutral-500 block">Total Marks</span>
+                  <span className="font-mono font-semibold">
+                    {performanceLock.bestScore} / {performanceLock.maxScore}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-neutral-500 block">Lock Status</span>
+                  <span className="font-semibold">Locked – Score Above 60%</span>
+                </div>
+              </div>
+            </div>
+          )}
+
           {attemptsExhausted && (
             <div className="flex items-center gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
               <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -297,23 +335,25 @@ export function StudentInstructionsPage() {
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
               Timer starts only when you click Start Mock Test
             </span>
-            <button
-              type="button"
-              disabled={!accepted || starting || attemptsExhausted || (!isAvailableNow && !activeAttempt)}
-              onClick={handleStartTest}
-              className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-md bg-brand-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <Play className="h-4 w-4" />
-              {starting
-                ? 'Starting Exam...'
-                : attemptsExhausted
-                ? 'Maximum Attempts Reached'
-                : activeAttempt
-                ? 'Resume Examination'
-                : attemptsUsed > 0 && attemptsRemaining > 0
-                ? `Start Mock Test (${attemptsRemaining} Attempt${attemptsRemaining > 1 ? 's' : ''} Remaining)`
-                : 'Start Mock Test'}
-            </button>
+            {!isPerformanceLocked && (
+              <button
+                type="button"
+                disabled={!accepted || starting || attemptsExhausted || (!isAvailableNow && !activeAttempt)}
+                onClick={handleStartTest}
+                className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-md bg-brand-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Play className="h-4 w-4" />
+                {starting
+                  ? 'Starting Exam...'
+                  : attemptsExhausted
+                  ? 'Maximum Attempts Reached'
+                  : activeAttempt
+                  ? 'Resume Examination'
+                  : attemptsUsed > 0 && attemptsRemaining > 0
+                  ? `Start Mock Test (${attemptsRemaining} Attempt${attemptsRemaining > 1 ? 's' : ''} Remaining)`
+                  : 'Start Mock Test'}
+              </button>
+            )}
           </div>
         </div>
       </div>

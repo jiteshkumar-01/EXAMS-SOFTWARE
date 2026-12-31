@@ -38,6 +38,16 @@ interface ResultResponse {
     attemptsUsed: number;
     attemptsRemaining: number;
   };
+  performanceLock?: {
+    _id: string;
+    bestScore: number;
+    maxScore: number;
+    percentage: number;
+    attemptsUsed: number;
+    locked: boolean;
+    lockReason: string;
+    lockedAt: string;
+  } | null;
   test: MockTest;
   revealSolutions: boolean;
   ranking: {
@@ -210,6 +220,40 @@ export function StudentResultPage() {
             </Link>
           </div>
         </div>
+
+        {/* Performance Lock (>60%) Banner */}
+        {data.performanceLock?.locked && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 space-y-2 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Lock className="h-4 w-4 text-amber-600 shrink-0" />
+              Mock Test Locked
+            </div>
+            <p>
+              You have scored more than 60% in this mock test. As per the examination policy, this
+              mock test is now locked for you and cannot be attempted again.
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
+              <div>
+                <span className="text-neutral-500 block">Mock Test</span>
+                <span className="font-semibold">{test.title}</span>
+              </div>
+              <div>
+                <span className="text-neutral-500 block">Final Percentage</span>
+                <span className="font-mono font-semibold">{data.performanceLock.percentage}%</span>
+              </div>
+              <div>
+                <span className="text-neutral-500 block">Total Marks Obtained</span>
+                <span className="font-mono font-semibold">
+                  {data.performanceLock.bestScore} / {data.performanceLock.maxScore}
+                </span>
+              </div>
+              <div>
+                <span className="text-neutral-500 block">Reason for Locking</span>
+                <span className="font-semibold">Locked – Score Above 60%</span>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Score Summary Cards */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">

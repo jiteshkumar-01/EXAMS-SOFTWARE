@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Eye, KeyRound, Search, UserCheck, Users, UserX } from 'lucide-react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { Pagination } from '../../components/ui/Pagination';
 import { TableSkeleton } from '../../components/ui/Skeleton';
 import { api, ApiError } from '../../services/api';
 import { useToast } from '../../contexts/ToastContext';
@@ -24,6 +25,8 @@ export function AdminStudentsPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [page, setPage] = useState(1);
+  const limit = 8;
 
   const [selectedDetails, setSelectedDetails] = useState<{
     student: User;
@@ -51,6 +54,15 @@ export function AdminStudentsPage() {
   useEffect(() => {
     loadStudents();
   }, [loadStudents]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, statusFilter, limit]);
+
+  const paginatedStudents = useMemo(
+    () => students.slice((page - 1) * limit, page * limit),
+    [students, page, limit]
+  );
 
   const toggleActive = async (stu: EnrichedStudent) => {
     try {
@@ -135,7 +147,7 @@ export function AdminStudentsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                {students.map((stu) => (
+                {paginatedStudents.map((stu) => (
                   <tr key={stu.id} className="hover:bg-neutral-50/70 dark:hover:bg-neutral-800/40">
                     <td className="px-4 py-3">
                       <p className="font-medium text-neutral-900 dark:text-neutral-100">{stu.name}</p>
@@ -188,6 +200,13 @@ export function AdminStudentsPage() {
                 ))}
               </tbody>
             </table>
+            <Pagination
+              page={page}
+              limit={limit}
+              total={students.length}
+              onPageChange={setPage}
+              itemLabel="students"
+            />
           </div>
         )}
       </div>

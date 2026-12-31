@@ -144,6 +144,16 @@ export interface MockTest {
   isExpired?: boolean;
   attemptsUsed?: number;
   attemptsRemaining?: number;
+  performanceLock?: {
+    _id: string;
+    bestScore: number;
+    maxScore: number;
+    percentage: number;
+    attemptsUsed: number;
+    locked: boolean;
+    lockReason: string;
+    lockedAt: string;
+  } | null;
   activeAttempt?: {
     _id: string;
     attemptCode: string;

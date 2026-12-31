@@ -4,6 +4,7 @@ import { Test, ITest } from '../models/Test.js';
 import { User } from '../models/User.js';
 import { Question, AnswerOption } from '../models/Question.js';
 import { TestAttempt, ITestAttempt, IAttemptResult, ISectionResult } from '../models/TestAttempt.js';
+import { StudentTestLock } from '../models/StudentTestLock.js';
 import { ViolationLog } from '../models/ViolationLog.js';
 import { AppError } from '../utils/errors.js';
 import { generateCode } from '../utils/auth.js';
@@ -56,7 +57,7 @@ export async function getStudentDashboard(req: AuthenticatedRequest, res: Respon
   const now = new Date();
   const studentId = req.user!.id;
 
-  const [tests, attempts] = await Promise.all([
+  const [tests, attempts, testLocks] = await Promise.all([
     Test.find({ status: { $in: ['published', 'active', 'scheduled'] } })
       .populate('categoryId', 'name slug')
       .sort({ createdAt: -1 })
@@ -64,12 +65,18 @@ export async function getStudentDashboard(req: AuthenticatedRequest, res: Respon
     TestAttempt.find({ studentId })
       .populate('testId', 'title subject testCode durationMinutes examConfig pdf.pageCount')
       .sort({ updatedAt: -1 })
-      .lean()
+      .lean(),
+    StudentTestLock.find({ studentId, locked: true }).lean()
   ]);
+
+  const lockByTest = new Map(testLocks.map((l) => [l.testId.toString(), l]));
 
   const availableTests = tests
     .filter((t) => isTestAvailableNow(t, now))
-    .map((t) => sanitizeTestForStudent(t));
+    .map((t) => ({
+      ...sanitizeTestForStudent(t),
+      performanceLock: lockByTest.get(t._id.toString()) || null
+    }));
 
   const upcomingTests = tests
     .filter((t) => t.availableFrom && now < new Date(t.availableFrom))
@@ -83,7 +90,8 @@ export async function getStudentDashboard(req: AuthenticatedRequest, res: Respon
       activeAttempts: attempts.filter((a) => a.status === 'in_progress'),
       lockedAttempts: attempts.filter((a) => a.status === 'locked'),
       completedAttempts: attempts.filter((a) => a.status === 'completed'),
-      attemptHistory: attempts
+      attemptHistory: attempts,
+      performanceLocks: testLocks
     }
   });
 }
@@ -104,10 +112,13 @@ export async function listStudentTests(req: AuthenticatedRequest, res: Response)
     filter.$or = [{ title: regex }, { subject: regex }, { description: regex }];
   }
 
-  const [tests, attempts] = await Promise.all([
+  const [tests, attempts, testLocks] = await Promise.all([
     Test.find(filter).populate('categoryId', 'name slug').sort({ createdAt: -1 }).lean(),
-    TestAttempt.find({ studentId: req.user!.id }).sort({ createdAt: -1 }).lean()
+    TestAttempt.find({ studentId: req.user!.id }).sort({ createdAt: -1 }).lean(),
+    StudentTestLock.find({ studentId: req.user!.id, locked: true }).lean()
   ]);
+
+  const lockByTest = new Map(testLocks.map((l) => [l.testId.toString(), l]));
 
   const attemptsByTest = new Map<string, typeof attempts>();
   for (const a of attempts) {
@@ -120,9 +131,10 @@ export async function listStudentTests(req: AuthenticatedRequest, res: Response)
   const data = tests.map((t) => {
     const myAttempts = attemptsByTest.get(t._id.toString()) || [];
     const active = myAttempts.find((a) => a.status === 'in_progress' || a.status === 'locked');
+    const perfLock = lockByTest.get(t._id.toString()) || null;
     const attemptsUsed = myAttempts.length;
     const maxAttempts = t.maxAttempts || 1;
-    const attemptsRemaining = Math.max(0, maxAttempts - attemptsUsed);
+    const attemptsRemaining = perfLock ? 0 : Math.max(0, maxAttempts - attemptsUsed);
     return {
       ...sanitizeTestForStudent(t),
       isAvailableNow: isTestAvailableNow(t, now),
@@ -131,6 +143,7 @@ export async function listStudentTests(req: AuthenticatedRequest, res: Response)
       maxAttempts,
       attemptsUsed,
       attemptsRemaining,
+      performanceLock: perfLock,
       activeAttempt: active
         ? {
             _id: active._id,
@@ -154,16 +167,23 @@ export async function getStudentTestDetails(req: AuthenticatedRequest, res: Resp
     throw new AppError('Mock test not found or not available.', 404, 'NOT_FOUND');
   }
 
-  const attempts = await TestAttempt.find({
-    testId: test._id,
-    studentId: req.user!.id
-  })
-    .sort({ attemptNumber: -1 })
-    .lean();
+  const [attempts, performanceLock] = await Promise.all([
+    TestAttempt.find({
+      testId: test._id,
+      studentId: req.user!.id
+    })
+      .sort({ attemptNumber: -1 })
+      .lean(),
+    StudentTestLock.findOne({
+      testId: test._id,
+      studentId: req.user!.id,
+      locked: true
+    }).lean()
+  ]);
 
   const attemptsUsed = attempts.length;
   const maxAttempts = test.maxAttempts || 1;
-  const attemptsRemaining = Math.max(0, maxAttempts - attemptsUsed);
+  const attemptsRemaining = performanceLock ? 0 : Math.max(0, maxAttempts - attemptsUsed);
 
   res.json({
     success: true,
@@ -173,6 +193,7 @@ export async function getStudentTestDetails(req: AuthenticatedRequest, res: Resp
       attemptsUsed,
       attemptsRemaining,
       maxAttempts,
+      performanceLock,
       isAvailableNow: isTestAvailableNow(test, new Date())
     }
   });
@@ -210,6 +231,20 @@ export async function startTestAttempt(req: AuthenticatedRequest, res: Response)
     }
     await computeAndSaveAttemptResult(existingOpen);
     await existingOpen.save();
+  }
+
+  const perfLock = await StudentTestLock.findOne({
+    testId: test._id,
+    studentId: req.user!.id,
+    locked: true
+  }).lean();
+
+  if (perfLock) {
+    throw new AppError(
+      `Mock Test Locked: You scored ${perfLock.percentage}% (above 60%). As per the examination policy, this mock test is permanently locked for you and cannot be attempted again.`,
+      403,
+      'SCORE_ABOVE_60_LOCKED'
+    );
   }
 
   const previousCount = await TestAttempt.countDocuments({
@@ -778,10 +813,17 @@ export async function getAttemptResult(req: AuthenticatedRequest, res: Response)
     }));
 
   const lb = await computeTestLeaderboard(test, req.user!.id);
-  const attemptsUsed = await TestAttempt.countDocuments({
-    testId: test._id,
-    studentId: req.user!.id
-  });
+  const [attemptsUsed, performanceLock] = await Promise.all([
+    TestAttempt.countDocuments({
+      testId: test._id,
+      studentId: req.user!.id
+    }),
+    StudentTestLock.findOne({
+      testId: test._id,
+      studentId: req.user!.id,
+      locked: true
+    }).lean()
+  ]);
   const maxAttempts = test.maxAttempts || 1;
 
   res.json({
@@ -801,8 +843,9 @@ export async function getAttemptResult(req: AuthenticatedRequest, res: Response)
       attemptSummary: {
         maxAttempts,
         attemptsUsed,
-        attemptsRemaining: Math.max(0, maxAttempts - attemptsUsed)
+        attemptsRemaining: performanceLock ? 0 : Math.max(0, maxAttempts - attemptsUsed)
       },
+      performanceLock,
       test: sanitizeTestForStudent(test),
       revealSolutions,
       questions: reviewQuestions,

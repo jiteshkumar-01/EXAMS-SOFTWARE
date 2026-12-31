@@ -1,21 +1,39 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Eye, Lock, ShieldAlert, Unlock, XCircle } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Award, Eye, Lock, Search, ShieldAlert, Unlock, XCircle } from 'lucide-react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { Pagination } from '../../components/ui/Pagination';
 import { TableSkeleton } from '../../components/ui/Skeleton';
 import { api, ApiError } from '../../services/api';
 import { useToast } from '../../contexts/ToastContext';
 import { TestAttempt, ViolationLog } from '../../types';
 import { formatCountdown, formatDateTime } from '../../utils/format';
 
+interface PerformanceLockRecord {
+  _id: string;
+  studentId: { _id: string; name: string; email: string; studentCode?: string } | string;
+  testId: { _id: string; title: string; subject?: string; testCode?: string } | string;
+  bestScore: number;
+  maxScore: number;
+  percentage: number;
+  attemptsUsed: number;
+  locked: boolean;
+  lockReason: string;
+  lockedAt: string;
+}
+
 export function AdminLockedPage() {
   const { toast } = useToast();
-  const [tab, setTab] = useState<'locked' | 'violations'>('locked');
+  const [tab, setTab] = useState<'locked' | 'performance' | 'violations'>('locked');
   const [locked, setLocked] = useState<TestAttempt[]>([]);
+  const [performanceLocks, setPerformanceLocks] = useState<PerformanceLockRecord[]>([]);
   const [violations, setViolations] = useState<ViolationLog[]>([]);
   const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const limit = 8;
 
   const [detailModal, setDetailModal] = useState<{
     attempt: TestAttempt;
@@ -30,11 +48,13 @@ export function AdminLockedPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [lockedList, violationList] = await Promise.all([
+      const [lockedList, perfList, violationList] = await Promise.all([
         api.get<TestAttempt[]>('/api/admin/attempts/locked'),
+        api.get<PerformanceLockRecord[]>('/api/admin/performance-locks'),
         api.get<ViolationLog[]>('/api/admin/violations')
       ]);
       setLocked(lockedList);
+      setPerformanceLocks(perfList);
       setViolations(violationList);
     } catch (err) {
       toast('error', 'Error', err instanceof ApiError ? err.message : 'Failed to load data');
@@ -42,6 +62,59 @@ export function AdminLockedPage() {
       setLoading(false);
     }
   }, [toast]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [tab, search, limit]);
+
+  const filteredLocked = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return locked;
+    return locked.filter((att) => {
+      const stu = typeof att.studentId === 'object' ? att.studentId : null;
+      const test = typeof att.testId === 'object' ? att.testId : null;
+      return `${stu?.name || ''} ${stu?.email || ''} ${test?.title || ''} ${att.attemptCode} ${att.lockReason || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [locked, search]);
+
+  const filteredPerf = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return performanceLocks;
+    return performanceLocks.filter((l) => {
+      const stu = typeof l.studentId === 'object' ? l.studentId : null;
+      const test = typeof l.testId === 'object' ? l.testId : null;
+      return `${stu?.name || ''} ${stu?.email || ''} ${stu?.studentCode || ''} ${test?.title || ''} ${l.lockReason}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [performanceLocks, search]);
+
+  const filteredViolations = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return violations;
+    return violations.filter((v) => {
+      const stu = typeof v.studentId === 'object' ? v.studentId : null;
+      const test = typeof v.testId === 'object' ? v.testId : null;
+      return `${stu?.name || ''} ${stu?.email || ''} ${test?.title || ''} ${v.type} ${v.details || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [violations, search]);
+
+  const pagedLocked = useMemo(
+    () => filteredLocked.slice((page - 1) * limit, page * limit),
+    [filteredLocked, page, limit]
+  );
+  const pagedPerf = useMemo(
+    () => filteredPerf.slice((page - 1) * limit, page * limit),
+    [filteredPerf, page, limit]
+  );
+  const pagedViolations = useMemo(
+    () => filteredViolations.slice((page - 1) * limit, page * limit),
+    [filteredViolations, page, limit]
+  );
 
   useEffect(() => {
     loadData();
@@ -87,8 +160,8 @@ export function AdminLockedPage() {
   return (
     <AdminLayout title="Locked Attempts & Security Violations">
       <div className="space-y-4">
-        <div className="flex items-center justify-between border-b border-neutral-200 dark:border-neutral-800">
-          <div className="flex gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 dark:border-neutral-800">
+          <div className="flex flex-wrap gap-4">
             <button
               onClick={() => setTab('locked')}
               className={`border-b-2 pb-2.5 text-xs font-medium transition-colors ${
@@ -98,6 +171,16 @@ export function AdminLockedPage() {
               }`}
             >
               Locked Attempts ({locked.length})
+            </button>
+            <button
+              onClick={() => setTab('performance')}
+              className={`border-b-2 pb-2.5 text-xs font-medium transition-colors ${
+                tab === 'performance'
+                  ? 'border-brand-600 text-brand-600'
+                  : 'border-transparent text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200'
+              }`}
+            >
+              Performance Locks &gt;60% ({performanceLocks.length})
             </button>
             <button
               onClick={() => setTab('violations')}
@@ -110,25 +193,38 @@ export function AdminLockedPage() {
               All Violation Logs ({violations.length})
             </button>
           </div>
-          <button
-            onClick={loadData}
-            className="mb-2 rounded-md border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900"
-          >
-            Refresh
-          </button>
+          <div className="flex items-center gap-2 mb-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-neutral-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search student, test..."
+                className="rounded-md border border-neutral-200 bg-white py-1 pl-8 pr-2.5 text-xs dark:border-neutral-800 dark:bg-neutral-900"
+              />
+            </div>
+            <button
+              onClick={loadData}
+              className="rounded-md border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900"
+            >
+              Refresh
+            </button>
+          </div>
         </div>
 
         {loading ? (
           <TableSkeleton rows={5} />
         ) : tab === 'locked' ? (
-          locked.length === 0 ? (
+          filteredLocked.length === 0 ? (
             <EmptyState
               icon={<Lock className="h-5 w-5" />}
               title="No locked attempts"
               description="All active student exam attempts are currently in good standing."
             />
           ) : (
-            <div className="overflow-x-auto rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+            <div className="overflow-hidden rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+            <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-neutral-200 bg-neutral-50 text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950">
                   <tr>
@@ -141,7 +237,7 @@ export function AdminLockedPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                  {locked.map((att) => {
+                  {pagedLocked.map((att) => {
                     const stu = typeof att.studentId === 'object' ? att.studentId : null;
                     const test = typeof att.testId === 'object' ? att.testId : null;
                     return (
@@ -206,47 +302,131 @@ export function AdminLockedPage() {
                 </tbody>
               </table>
             </div>
+            <Pagination
+              page={page}
+              limit={limit}
+              total={filteredLocked.length}
+              onPageChange={setPage}
+              itemLabel="locked attempts"
+            />
+            </div>
           )
-        ) : violations.length === 0 ? (
+        ) : tab === 'performance' ? (
+          filteredPerf.length === 0 ? (
+            <EmptyState
+              icon={<Award className="h-5 w-5" />}
+              title="No performance locks (>60%)"
+              description="Students who score strictly above 60% in a mock test will appear here as permanently locked for that test."
+            />
+          ) : (
+            <div className="overflow-hidden rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-neutral-200 bg-neutral-50 text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Student</th>
+                      <th className="px-4 py-3 font-medium">Mock Test</th>
+                      <th className="px-4 py-3 font-medium">Best Qualifying Score</th>
+                      <th className="px-4 py-3 font-medium">Percentage</th>
+                      <th className="px-4 py-3 font-medium">Attempts Used</th>
+                      <th className="px-4 py-3 font-medium">Lock Status</th>
+                      <th className="px-4 py-3 font-medium">Lock Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                    {pagedPerf.map((l) => {
+                      const stu = typeof l.studentId === 'object' ? l.studentId : null;
+                      const test = typeof l.testId === 'object' ? l.testId : null;
+                      return (
+                        <tr key={l._id} className="hover:bg-neutral-50/70 dark:hover:bg-neutral-800/40">
+                          <td className="px-4 py-3">
+                            <p className="font-medium text-neutral-900 dark:text-neutral-100">
+                              {stu?.name || 'Student'}
+                            </p>
+                            <p className="text-[11px] text-neutral-500">{stu?.email}</p>
+                          </td>
+                          <td className="px-4 py-3">
+                            <p className="font-medium">{test?.title || 'Test'}</p>
+                            <p className="font-mono text-[11px] text-neutral-500">{test?.testCode}</p>
+                          </td>
+                          <td className="px-4 py-3 font-mono font-semibold">
+                            {l.bestScore} / {l.maxScore}
+                          </td>
+                          <td className="px-4 py-3 font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                            {l.percentage}%
+                          </td>
+                          <td className="px-4 py-3 font-mono">{l.attemptsUsed}</td>
+                          <td className="px-4 py-3">
+                            <Badge variant="amber">Locked – Score Above 60%</Badge>
+                          </td>
+                          <td className="px-4 py-3 text-neutral-600 dark:text-neutral-400">
+                            <p>{l.lockReason === 'SCORE_ABOVE_60' ? 'Scored strictly above 60%' : l.lockReason}</p>
+                            <p className="text-[11px] text-neutral-400">{formatDateTime(l.lockedAt)}</p>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination
+                page={page}
+                limit={limit}
+                total={filteredPerf.length}
+                onPageChange={setPage}
+                itemLabel="performance locks"
+              />
+            </div>
+          )
+        ) : filteredViolations.length === 0 ? (
           <EmptyState
             icon={<ShieldAlert className="h-5 w-5" />}
             title="No violations logged"
             description="Security events will appear here whenever a student triggers a lockdown rule."
           />
         ) : (
-          <div className="overflow-x-auto rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-neutral-200 bg-neutral-50 text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950">
-                <tr>
-                  <th className="px-4 py-3 font-medium">Time</th>
-                  <th className="px-4 py-3 font-medium">Student</th>
-                  <th className="px-4 py-3 font-medium">Test</th>
-                  <th className="px-4 py-3 font-medium">Type</th>
-                  <th className="px-4 py-3 font-medium">Action</th>
-                  <th className="px-4 py-3 font-medium">Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                {violations.map((v) => {
-                  const stu = typeof v.studentId === 'object' ? v.studentId : null;
-                  const test = typeof v.testId === 'object' ? v.testId : null;
-                  return (
-                    <tr key={v._id}>
-                      <td className="px-4 py-2.5 text-neutral-500 whitespace-nowrap">
-                        {formatDateTime(v.occurredAt)}
-                      </td>
-                      <td className="px-4 py-2.5 font-medium">{stu?.name || 'Student'}</td>
-                      <td className="px-4 py-2.5">{test?.title || 'Test'}</td>
-                      <td className="px-4 py-2.5 font-mono text-[11px]">{v.type}</td>
-                      <td className="px-4 py-2.5">
-                        <Badge variant={statusToVariant(v.actionTaken)}>{v.actionTaken}</Badge>
-                      </td>
-                      <td className="px-4 py-2.5 text-neutral-500">{v.details}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="overflow-hidden rounded-lg border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-neutral-200 bg-neutral-50 text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Time</th>
+                    <th className="px-4 py-3 font-medium">Student</th>
+                    <th className="px-4 py-3 font-medium">Test</th>
+                    <th className="px-4 py-3 font-medium">Type</th>
+                    <th className="px-4 py-3 font-medium">Action</th>
+                    <th className="px-4 py-3 font-medium">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                  {pagedViolations.map((v) => {
+                    const stu = typeof v.studentId === 'object' ? v.studentId : null;
+                    const test = typeof v.testId === 'object' ? v.testId : null;
+                    return (
+                      <tr key={v._id}>
+                        <td className="px-4 py-2.5 text-neutral-500 whitespace-nowrap">
+                          {formatDateTime(v.occurredAt)}
+                        </td>
+                        <td className="px-4 py-2.5 font-medium">{stu?.name || 'Student'}</td>
+                        <td className="px-4 py-2.5">{test?.title || 'Test'}</td>
+                        <td className="px-4 py-2.5 font-mono text-[11px]">{v.type}</td>
+                        <td className="px-4 py-2.5">
+                          <Badge variant={statusToVariant(v.actionTaken)}>{v.actionTaken}</Badge>
+                        </td>
+                        <td className="px-4 py-2.5 text-neutral-500">{v.details}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <Pagination
+              page={page}
+              limit={limit}
+              total={filteredViolations.length}
+              onPageChange={setPage}
+              itemLabel="violations"
+            />
           </div>
         )}
       </div>

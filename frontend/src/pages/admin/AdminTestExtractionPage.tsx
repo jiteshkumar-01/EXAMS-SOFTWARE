@@ -16,11 +16,19 @@ import {
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { PdfPageCropper } from '../../components/admin/PdfPageCropper';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
+import { Pagination } from '../../components/ui/Pagination';
 import { TableSkeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../contexts/ToastContext';
 import { api, ApiError } from '../../services/api';
 import { AnswerOption, MockTest, Question } from '../../types';
-import { normalizeDevanagariText } from '../../utils/format';
+import { detectCorruptedDevanagari, normalizeDevanagariText } from '../../utils/format';
+
+const SSC_GD_SECTIONS = [
+  'General Intelligence & Reasoning',
+  'General Knowledge & General Awareness',
+  'Elementary Mathematics',
+  'Hindi'
+];
 
 export function AdminTestExtractionPage() {
   const { id } = useParams<{ id: string }>();
@@ -63,6 +71,9 @@ export function AdminTestExtractionPage() {
   } | null>(null);
   const [filterStatus, setFilterStatus] = useState<'all' | 'needs_review' | 'ocr_required' | 'verified'>('all');
   const [filterSection, setFilterSection] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const limit = 8;
   const [editing, setEditing] = useState<Question | null>(null);
   const [showPdfCropper, setShowPdfCropper] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -128,20 +139,34 @@ export function AdminTestExtractionPage() {
   }, [loadData]);
 
   const sections = useMemo(() => {
-    const s = new Set(questions.map((q) => q.section));
+    const s = new Set([...SSC_GD_SECTIONS, ...questions.map((q) => q.section)]);
     return Array.from(s);
   }, [questions]);
 
   const filteredQuestions = useMemo(() => {
+    const qLower = searchQuery.trim().toLowerCase();
     return questions.filter((q) => {
       const st = q.extraction?.status;
       if (filterSection !== 'all' && q.section !== filterSection) return false;
       if (filterStatus === 'ocr_required' && st !== 'ocr_required' && st !== 'flagged') return false;
       if (filterStatus === 'needs_review' && st !== 'needs_review') return false;
       if (filterStatus === 'verified' && st !== 'verified') return false;
+      if (qLower) {
+        const hay = `${q.questionNumber} ${q.section} ${q.questionText} ${q.options.A} ${q.options.B} ${q.options.C} ${q.options.D}`.toLowerCase();
+        if (!hay.includes(qLower)) return false;
+      }
       return true;
     });
-  }, [questions, filterSection, filterStatus]);
+  }, [questions, filterSection, filterStatus, searchQuery]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filterSection, filterStatus, searchQuery, limit]);
+
+  const paginatedQuestions = useMemo(() => {
+    const start = (page - 1) * limit;
+    return filteredQuestions.slice(start, start + limit);
+  }, [filteredQuestions, page, limit]);
 
   const loadAnalytics = useCallback(async () => {
     if (!id) return;
@@ -255,6 +280,43 @@ export function AdminTestExtractionPage() {
       toast('success', 'Diagram attached');
     } catch (err) {
       toast('error', 'Image upload failed', err instanceof ApiError ? err.message : 'Error');
+    }
+  };
+
+  const handleQuickSectionChange = async (q: Question, nextSection: string) => {
+    if (!id || !nextSection.trim() || nextSection === q.section) return;
+    try {
+      const res = await api.put<{ question: Question; test: MockTest }>(
+        `/api/admin/tests/${id}/questions/${q._id}`,
+        { section: nextSection.trim() }
+      );
+      setQuestions((prev) => prev.map((item) => (item._id === q._id ? res.question : item)));
+      setTest(res.test);
+      toast('success', 'Section updated', `Q.${q.questionNumber} → ${nextSection.trim()}`);
+    } catch (err) {
+      toast('error', 'Section update failed', err instanceof ApiError ? err.message : 'Error');
+    }
+  };
+
+  const handleBulkSectionOnly = async () => {
+    if (!id || !bulkSection.trim()) {
+      toast('warning', 'Select or enter a section name');
+      return;
+    }
+    try {
+      const res = await api.post<{ test: MockTest; questions: Question[] }>(
+        `/api/admin/tests/${id}/questions/bulk`,
+        {
+          questionIds: filteredQuestions.map((q) => q._id),
+          section: bulkSection.trim()
+        }
+      );
+      setTest(res.test);
+      setQuestions(res.questions);
+      setBulkSection('');
+      toast('success', 'Bulk section updated', `Assigned ${filteredQuestions.length} question(s) to ${bulkSection.trim()}`);
+    } catch (err) {
+      toast('error', 'Bulk update failed', err instanceof ApiError ? err.message : 'Error');
     }
   };
 
@@ -511,6 +573,13 @@ export function AdminTestExtractionPage() {
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 text-xs">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search Q#, text, options..."
+                  className="rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 dark:border-neutral-800 dark:bg-neutral-900"
+                />
                 <select
                   value={filterStatus}
                   onChange={(e) => setFilterStatus(e.target.value as typeof filterStatus)}
@@ -518,7 +587,7 @@ export function AdminTestExtractionPage() {
                 >
                   <option value="all">All Questions ({questions.length})</option>
                   <option value="needs_review">Needs Review ({reviewCount})</option>
-                  <option value="ocr_required">OCR Required ({ocrCount})</option>
+                  <option value="ocr_required">Extraction Failed / OCR ({ocrCount})</option>
                   <option value="verified">Verified ({questions.length - reviewCount - ocrCount})</option>
                 </select>
                 <select
@@ -534,16 +603,27 @@ export function AdminTestExtractionPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <input
-                  type="text"
+                <select
                   value={bulkSection}
                   onChange={(e) => setBulkSection(e.target.value)}
-                  placeholder="Bulk rename section..."
                   className="rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 dark:border-neutral-800 dark:bg-neutral-900"
-                />
+                >
+                  <option value="">Bulk assign section...</option>
+                  {sections.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+                <button
+                  onClick={handleBulkSectionOnly}
+                  disabled={!bulkSection.trim() || filteredQuestions.length === 0}
+                  className="rounded-md border border-brand-300 bg-brand-50 px-3 py-1.5 font-medium text-brand-700 hover:bg-brand-100 disabled:opacity-50 dark:border-brand-800 dark:bg-brand-950/40 dark:text-brand-300"
+                >
+                  Apply Section ({filteredQuestions.length})
+                </button>
                 <button
                   onClick={handleBulkVerify}
-                  className="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 font-medium text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
+                  disabled={filteredQuestions.length === 0}
+                  className="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
                 >
                   <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" />
                   Mark Filtered Verified
@@ -558,16 +638,35 @@ export function AdminTestExtractionPage() {
               </div>
             </div>
 
+            {paginatedQuestions.length === 0 ? (
+              <div className="rounded-lg border border-neutral-200 bg-white p-8 text-center text-xs text-neutral-500 dark:border-neutral-800 dark:bg-neutral-900">
+                No questions match the current search or filter criteria.
+              </div>
+            ) : (
             <div className="space-y-3">
-              {filteredQuestions.map((q) => (
+              {paginatedQuestions.map((q) => {
+                const combinedText = `${q.questionText} ${q.options.A} ${q.options.B} ${q.options.C} ${q.options.D}`;
+                const hindiCheck = detectCorruptedDevanagari(combinedText);
+                const missingOpts = (['A', 'B', 'C', 'D'] as AnswerOption[]).filter((k) => !q.options[k]).length;
+                const isHi = q.language === 'hi' || q.language === 'bilingual' || /[\u0900-\u097F]/.test(combinedText);
+                return (
                 <div
                   key={q._id}
                   className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span className="font-mono font-semibold text-brand-600">Q.{q.questionNumber}</span>
-                      <Badge variant="neutral">{q.section}</Badge>
+                      <select
+                        value={q.section}
+                        onChange={(e) => handleQuickSectionChange(q, e.target.value)}
+                        aria-label={`Section for question ${q.questionNumber}`}
+                        className="rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+                      >
+                        {sections.map((s) => (
+                          <option key={s} value={s}>{s}</option>
+                        ))}
+                      </select>
                       <Badge
                         variant={
                           q.extraction?.status === 'verified'
@@ -579,12 +678,20 @@ export function AdminTestExtractionPage() {
                       >
                         {q.extraction?.status === 'verified'
                           ? 'Verified'
-                          : q.extraction?.status === 'ocr_required' || q.extraction?.status === 'flagged'
-                          ? 'OCR Required'
+                          : q.extraction?.status === 'flagged'
+                          ? 'Extraction Failed'
+                          : q.extraction?.status === 'ocr_required'
+                          ? 'Extraction Failed / OCR'
                           : 'Needs Review'}
                       </Badge>
                       {q.correctAnswer && (
                         <Badge variant="blue">Ans: {q.correctAnswer}</Badge>
+                      )}
+                      {missingOpts > 0 && (
+                        <Badge variant="red">{missingOpts} Missing Option{missingOpts > 1 ? 's' : ''}</Badge>
+                      )}
+                      {hindiCheck.corrupted && (
+                        <Badge variant="red">Hindi Corrupted</Badge>
                       )}
                       {q.extraction?.flags?.map((f) => (
                         <span key={f} className="rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-mono text-red-600 dark:bg-red-950/40 dark:text-red-300">
@@ -634,8 +741,10 @@ export function AdminTestExtractionPage() {
                   </div>
 
                   <p
-                    lang={q.language === 'hi' ? 'hi' : undefined}
-                    className="mt-2.5 font-sans text-sm text-neutral-900 dark:text-neutral-100 whitespace-pre-line"
+                    lang={isHi ? 'hi' : undefined}
+                    className={`mt-2.5 text-sm text-neutral-900 dark:text-neutral-100 whitespace-pre-line ${
+                      isHi ? 'font-devanagari text-[15px] leading-[1.75]' : 'font-sans'
+                    }`}
                   >
                     {normalizeDevanagariText(q.questionText)}
                   </p>
@@ -652,8 +761,10 @@ export function AdminTestExtractionPage() {
                     {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => (
                       <div
                         key={opt}
-                        lang={q.language === 'hi' ? 'hi' : undefined}
-                        className={`font-sans rounded border px-3 py-1.5 ${
+                        lang={isHi ? 'hi' : undefined}
+                        className={`rounded border px-3 py-1.5 ${
+                          isHi ? 'font-devanagari text-[13px]' : 'font-sans'
+                        } ${
                           q.correctAnswer === opt
                             ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/30'
                             : 'border-neutral-200 bg-neutral-50/50 dark:border-neutral-800 dark:bg-neutral-950/50'
@@ -665,8 +776,22 @@ export function AdminTestExtractionPage() {
                     ))}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
+            )}
+
+            {filteredQuestions.length > limit && (
+              <div className="overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-800">
+                <Pagination
+                  page={page}
+                  limit={limit}
+                  total={filteredQuestions.length}
+                  onPageChange={setPage}
+                  itemLabel="questions"
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -974,12 +1099,22 @@ export function AdminTestExtractionPage() {
               </div>
               <div className="col-span-2">
                 <label className="font-medium">Section</label>
-                <input
-                  type="text"
-                  value={editing.section}
-                  onChange={(e) => setEditing({ ...editing, section: e.target.value })}
+                <select
+                  value={sections.includes(editing.section) ? editing.section : '__custom__'}
+                  onChange={(e) => {
+                    if (e.target.value !== '__custom__') {
+                      setEditing({ ...editing, section: e.target.value });
+                    }
+                  }}
                   className="mt-1 w-full rounded-md border border-neutral-300 px-2.5 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
-                />
+                >
+                  {sections.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                  {!sections.includes(editing.section) && (
+                    <option value="__custom__">{editing.section}</option>
+                  )}
+                </select>
               </div>
               <div>
                 <label className="font-medium">Correct Answer</label>
@@ -1036,7 +1171,8 @@ export function AdminTestExtractionPage() {
                 >
                   <option value="verified">Verified</option>
                   <option value="needs_review">Needs Review</option>
-                  <option value="ocr_required">OCR Required</option>
+                  <option value="ocr_required">Extraction Failed / OCR</option>
+                  <option value="flagged">Extraction Failed</option>
                 </select>
               </div>
             </div>
@@ -1046,9 +1182,10 @@ export function AdminTestExtractionPage() {
               <textarea
                 rows={3}
                 required
+                lang={editing.language === 'hi' ? 'hi' : undefined}
                 value={editing.questionText}
                 onChange={(e) => setEditing({ ...editing, questionText: e.target.value })}
-                className="mt-1 w-full rounded-md border border-neutral-300 p-2.5 text-sm dark:border-neutral-700 dark:bg-neutral-950"
+                className="mt-1 w-full rounded-md border border-neutral-300 p-2.5 text-sm font-devanagari dark:border-neutral-700 dark:bg-neutral-950"
               />
             </div>
 
@@ -1058,6 +1195,7 @@ export function AdminTestExtractionPage() {
                   <label className="font-medium">Option {opt}</label>
                   <input
                     type="text"
+                    lang={editing.language === 'hi' ? 'hi' : undefined}
                     value={editing.options[opt]}
                     onChange={(e) =>
                       setEditing({
@@ -1065,11 +1203,39 @@ export function AdminTestExtractionPage() {
                         options: { ...editing.options, [opt]: e.target.value }
                       })
                     }
-                    className="mt-1 w-full rounded-md border border-neutral-300 px-2.5 py-1.5 dark:border-neutral-700 dark:bg-neutral-950"
+                    className="mt-1 w-full rounded-md border border-neutral-300 px-2.5 py-1.5 font-devanagari dark:border-neutral-700 dark:bg-neutral-950"
                   />
                 </div>
               ))}
             </div>
+
+            {/* Live Hindi / Unicode Preview */}
+            {(() => {
+              const combined = `${editing.questionText} ${editing.options.A} ${editing.options.B} ${editing.options.C} ${editing.options.D}`;
+              const check = detectCorruptedDevanagari(combined);
+              if (!/[\u0900-\u097F]/.test(combined) && !check.corrupted) return null;
+              return (
+                <div
+                  className={`rounded-md border p-3 text-xs space-y-1.5 ${
+                    check.corrupted
+                      ? 'border-red-300 bg-red-50/70 dark:border-red-900 dark:bg-red-950/30'
+                      : 'border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950'
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-semibold">
+                    <span>Hindi / Devanagari Live Preview</span>
+                    {check.corrupted ? (
+                      <span className="text-red-600">Warning: {check.reasons.join(', ')}</span>
+                    ) : (
+                      <span className="text-emerald-600">Clean UTF-8 Devanagari</span>
+                    )}
+                  </div>
+                  <p lang="hi" className="font-devanagari text-sm leading-[1.75] text-neutral-900 dark:text-neutral-100">
+                    {normalizeDevanagariText(editing.questionText)}
+                  </p>
+                </div>
+              );
+            })()}
 
             <div className="flex flex-wrap gap-4 text-xs">
               <label className="flex items-center gap-2">

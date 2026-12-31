@@ -1,23 +1,37 @@
 export function repairUtf8Mojibake(text: string): string {
   if (!text) return '';
-  // Only attempt repair when classic UTF-8-as-Latin1 mojibake markers are present
-  // (e.g. "à¤", "à¥", "Ã", "Â") and no valid Devanagari characters exist yet.
-  const hasDevanagari = /[\u0900-\u097F]/.test(text);
   const hasMojibakeMarker = /(?:à¤|à¥|Ã[\u0080-\u00BF]|Â[\u0080-\u00BF])/.test(text);
-  if (hasDevanagari || !hasMojibakeMarker) {
+  if (!hasMojibakeMarker) {
     return text;
   }
 
-  try {
-    const bytes = Uint8Array.from(text, (ch) => ch.charCodeAt(0) & 0xff);
-    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    if (/[\u0900-\u097F]/.test(decoded) && !decoded.includes('\uFFFD')) {
-      return decoded;
+  // First try full-string decode if no valid Devanagari exists yet
+  const hasDevanagari = /[\u0900-\u097F]/.test(text);
+  if (!hasDevanagari) {
+    try {
+      const bytes = Uint8Array.from(text, (ch) => ch.charCodeAt(0) & 0xff);
+      const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      if (/[\u0900-\u097F]/.test(decoded) && !decoded.includes('\uFFFD')) {
+        return decoded;
+      }
+    } catch {
+      // Fall through to segment repair
     }
-  } catch {
-    // Not valid UTF-8 byte sequence; keep original
   }
-  return text;
+
+  // Segment-level repair for mixed strings
+  return text.replace(/(?:(?:à¤.|à¥.|Ã[\u0080-\u00BF]|Â[\u0080-\u00BF])+)/g, (seg) => {
+    try {
+      const bytes = Uint8Array.from(seg, (ch) => ch.charCodeAt(0) & 0xff);
+      const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      if (!decoded.includes('\uFFFD')) {
+        return decoded;
+      }
+    } catch {
+      // Keep original segment
+    }
+    return seg;
+  });
 }
 
 export function decodeCommonHtmlEntities(text: string): string {
@@ -39,6 +53,12 @@ export function decodeCommonHtmlEntities(text: string): string {
     });
 }
 
+const DEV_CONSONANT = '[\u0915-\u0939\u0958-\u095F]\u093C?';
+const DEV_CLUSTER = `${DEV_CONSONANT}(?:\u094D${DEV_CONSONANT})*`;
+const REORDERED_I_PREFIX =
+  '(^|[\\s(\\[\\]"\'“‘’—–\\-.,;:!?।॥\u0904-\u0914\u093E-\u094C\u094F\u0962-\u0963\u0901-\u0903])';
+const REORDERED_I_REGEX = new RegExp(`${REORDERED_I_PREFIX}\u093F[ \\t]*(${DEV_CLUSTER})`, 'g');
+
 export function normalizeDevanagariText(text?: string | null): string {
   if (!text) return '';
   let out = repairUtf8Mojibake(String(text));
@@ -46,39 +66,61 @@ export function normalizeDevanagariText(text?: string | null): string {
   out = out
     .replace(/[\uFFFD\uFEFF\u00AD\u200B]/g, '')
     .normalize('NFC')
-    // Remove accidental whitespace between Devanagari characters and combining marks/matras/virama
+    // Remove accidental whitespace between Devanagari characters and combining marks/matras/virama/nukta
     .replace(
       /([\u0900-\u097F])[ \t]+([\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963]+)/g,
       '$1$2'
     )
     // Remove accidental space after virama (halant) before a Devanagari consonant
     .replace(/\u094D[ \t]+([\u0915-\u0939\u0958-\u095F])/g, '\u094D$1')
-    // Fix visually reordered chhoti-i matra (ि) at start of word
-    .replace(/(^|\s)\u093F\s*([\u0915-\u0939\u0958-\u095F])/g, '$1$2\u093F')
+    // Fix visually reordered chhoti-i matra (ि) before a consonant or conjunct cluster
+    .replace(REORDERED_I_REGEX, '$1$2\u093F')
     .replace(/[ \t]{2,}/g, ' ')
     .trim();
 
   return out;
 }
 
+const KRUTIDEV_WORDS_REGEX =
+  /\b(?:iz'u|fuEu|Hkkjr|vkSj|gSa|fdlh|dks|ugha|vkfn|dkj\.k|mÙkj|izdkj|fuEufyf\[kr|lgh|xYr|okD;|'kCn|dk;Z|le;|fo"k;|i;kZ;okph|foykse|eqgkojk)\b/;
+
 export function detectCorruptedDevanagari(text: string): { corrupted: boolean; reasons: string[] } {
   const reasons: string[] = [];
+  if (!text) return { corrupted: false, reasons };
+
   const normalized = text.normalize('NFC');
 
   if (/\uFFFD/.test(normalized) || /[\uE000-\uF8FF]/.test(normalized)) {
     reasons.push('BROKEN_UNICODE_GLYPHS');
   }
 
-  // Isolated Devanagari combining matra or virama after whitespace or at start
-  if (/(?:^|\s)[\u093E-\u094F\u0901-\u0903]/.test(normalized)) {
+  if (/(?:à¤|à¥|Ã[\u0080-\u00BF]|Â[\u0080-\u00BF])/.test(normalized)) {
+    reasons.push('UTF8_MOJIBAKE');
+  }
+
+  // Isolated Devanagari combining matra, virama, or anusvara/visarga after whitespace or at start
+  if (/(?:^|\s)[\u093E-\u094F\u0901-\u0903\u0951-\u0957\u0962-\u0963]/.test(normalized)) {
     reasons.push('MISPLACED_DEVANAGARI_MATRA');
   }
 
-  // Legacy non-Unicode Hindi font (KrutiDev / Chanakya) heuristic
+  // Invalid Devanagari combining sequences (double virama, virama + vowel matra, or consecutive vowel matras)
+  if (/\u094D\u094D|\u094D[\u093E-\u094C]|[\u093E-\u094C][\u093E-\u094C]/.test(normalized)) {
+    reasons.push('BROKEN_DEVANAGARI_MATRA_SEQUENCE');
+  }
+
+  // Legacy non-Unicode Hindi font (KrutiDev / Chanakya) heuristics
   const devanagariCount = (normalized.match(/[\u0900-\u097F]/g) || []).length;
   const legacyArtifacts = (normalized.match(/[~^`{}\[\]|\\]/g) || []).length;
   if (devanagariCount === 0 && legacyArtifacts >= 4) {
     reasons.push('LEGACY_FONT_ENCODING');
+  } else if (devanagariCount === 0 && KRUTIDEV_WORDS_REGEX.test(normalized)) {
+    reasons.push('LEGACY_FONT_ENCODING');
+  } else if (devanagariCount === 0) {
+    // Detect multiple KrutiDev-like tokens containing ';' or mixed internal punctuation inside words
+    const krutiTokens = normalized.match(/[a-zA-Z]{1,6}[;'][a-zA-Z]{1,6}/g) || [];
+    if (krutiTokens.length >= 3) {
+      reasons.push('LEGACY_FONT_ENCODING');
+    }
   }
 
   return { corrupted: reasons.length > 0, reasons };

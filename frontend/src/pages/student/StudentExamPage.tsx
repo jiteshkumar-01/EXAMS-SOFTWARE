@@ -572,10 +572,10 @@ export function StudentExamPage() {
       onCopy={(e) => e.preventDefault()}
       onCut={(e) => e.preventDefault()}
       onPaste={(e) => e.preventDefault()}
-      className="exam-protected no-print min-h-[100dvh] flex flex-col bg-neutral-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
+      className="exam-protected no-print h-[100dvh] overflow-hidden flex flex-col bg-neutral-100 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100"
     >
-      {/* STICKY TOP EXAM HEADER */}
-      <header className="sticky top-0 z-30 border-b border-neutral-200 bg-white shadow-2xs dark:border-neutral-800 dark:bg-neutral-900">
+      {/* STRICTLY STICKY / FIXED TOP EXAM HEADER */}
+      <header className="shrink-0 z-50 w-full border-b border-neutral-200 bg-white/95 backdrop-blur-xs shadow-xs dark:border-neutral-800 dark:bg-neutral-900/95">
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4 sm:py-2.5">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-brand-600 text-white">
@@ -680,9 +680,9 @@ export function StudentExamPage() {
       )}
 
       {/* MAIN TWO-COLUMN CBT WORKSPACE */}
-      <div className="flex-1 flex flex-col lg:flex-row min-h-0">
+      <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden flex flex-col lg:flex-row">
         {/* LEFT: QUESTION AREA */}
-        <div className="flex-1 flex flex-col justify-between bg-white dark:bg-neutral-900 m-2 sm:m-3 rounded-lg border border-neutral-200 dark:border-neutral-800 overflow-hidden">
+        <div className="flex-1 flex flex-col justify-between bg-white dark:bg-neutral-900 m-2 sm:m-3 rounded-lg border border-neutral-200 dark:border-neutral-800 lg:overflow-hidden">
           {currentQuestion ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 bg-neutral-50 px-5 py-3 dark:border-neutral-800 dark:bg-neutral-950">
@@ -705,8 +705,10 @@ export function StudentExamPage() {
                 <div
                   lang={currentQuestion.language === 'hi' ? 'hi' : undefined}
                   className={`text-sm sm:text-base leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words ${
-                    currentQuestion.language === 'hi' || currentQuestion.language === 'bilingual'
-                      ? 'font-devanagari'
+                    currentQuestion.language === 'hi' ||
+                    currentQuestion.language === 'bilingual' ||
+                    /[\u0900-\u097F]/.test(currentQuestion.questionText)
+                      ? 'font-devanagari text-[15px] sm:text-[17px] leading-[1.8]'
                       : 'font-sans'
                   }`}
                 >

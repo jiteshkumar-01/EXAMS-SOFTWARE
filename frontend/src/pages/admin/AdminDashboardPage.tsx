@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
+import { Pagination } from '../../components/ui/Pagination';
 import { CardSkeleton, TableSkeleton } from '../../components/ui/Skeleton';
 import { api } from '../../services/api';
 import { AdminDashboardData } from '../../types';
@@ -20,6 +21,8 @@ export function AdminDashboardPage() {
   const [data, setData] = useState<AdminDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actPage, setActPage] = useState(1);
+  const actLimit = 8;
 
   useEffect(() => {
     api
@@ -186,7 +189,9 @@ export function AdminDashboardPage() {
               {data.recentActivity.length === 0 ? (
                 <p className="p-6 text-center text-xs text-neutral-400">No recent attempts.</p>
               ) : (
-                data.recentActivity.map((act) => {
+                data.recentActivity
+                  .slice((actPage - 1) * actLimit, actPage * actLimit)
+                  .map((act) => {
                   const student = typeof act.studentId === 'object' ? act.studentId : null;
                   const test = typeof act.testId === 'object' ? act.testId : null;
                   return (
@@ -205,6 +210,13 @@ export function AdminDashboardPage() {
                 })
               )}
             </div>
+            <Pagination
+              page={actPage}
+              limit={actLimit}
+              total={data.recentActivity.length}
+              onPageChange={setActPage}
+              itemLabel="activities"
+            />
           </div>
 
           {/* Recent Registrations */}

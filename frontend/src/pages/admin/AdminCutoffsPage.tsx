@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -19,6 +19,7 @@ import { AdminLayout } from '../../components/layout/AdminLayout';
 import { Badge } from '../../components/ui/Badge';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { Pagination } from '../../components/ui/Pagination';
 import { PdfViewerModal } from '../../components/ui/PdfViewerModal';
 import { TableSkeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../contexts/ToastContext';
@@ -66,6 +67,13 @@ export function AdminCutoffsPage() {
 
   const [docs, setDocs] = useState<CutoffDocument[]>([]);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const limit = 8;
+
+  const pagedDocs = useMemo(
+    () => docs.slice((page - 1) * limit, page * limit),
+    [docs, page, limit]
+  );
 
   // Create / Edit Metadata Modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -446,7 +454,7 @@ export function AdminCutoffsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                {docs.map((doc) => (
+                {pagedDocs.map((doc) => (
                   <tr key={doc._id}>
                     <td className="px-4 py-3 font-semibold text-neutral-900 dark:text-neutral-100">
                       <Badge variant="amber">{doc.examName}</Badge>
@@ -534,6 +542,13 @@ export function AdminCutoffsPage() {
                 ))}
               </tbody>
             </table>
+            <Pagination
+              page={page}
+              limit={limit}
+              total={docs.length}
+              onPageChange={setPage}
+              itemLabel="cutoff documents"
+            />
           </div>
         )}
       </div>

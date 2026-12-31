@@ -10,6 +10,7 @@ import {
   getAuditLogs,
   getDashboard,
   getLockedAttempts,
+  getPerformanceLocks,
   getStudentDetails,
   getStudents,
   getViolations,
@@ -20,6 +21,7 @@ import {
 } from '../controllers/adminController.js';
 import {
   deleteTest,
+  downloadSscGdTemplatePdf,
   duplicateTest,
   getTestById,
   getTestParticipants,
@@ -121,6 +123,7 @@ const uploadDualPdfs = uploadPdf.fields([
 
 // Tests Management & PDF Upload
 router.get('/tests', asyncHandler(listTests));
+router.get('/tests/template/ssc-gd-pdf', asyncHandler(downloadSscGdTemplatePdf));
 router.post('/tests/upload', uploadDualPdfs, asyncHandler(uploadAndCreateTest));
 router.post('/tests', uploadDualPdfs, asyncHandler(uploadAndCreateTest));
 router.get('/tests/:id', asyncHandler(getTestById));
@@ -151,6 +154,7 @@ router.get('/tests/:id/analytics', asyncHandler(getTestAnalytics));
 // Attempts & Lock/Unlock Management
 router.get('/attempts', asyncHandler(getAttempts));
 router.get('/attempts/locked', asyncHandler(getLockedAttempts));
+router.get('/performance-locks', asyncHandler(getPerformanceLocks));
 router.get('/attempts/:id', asyncHandler(getAttemptDetails));
 router.post('/attempts/:id/unlock', asyncHandler(unlockAttempt));
 router.post('/attempts/:id/cancel', asyncHandler(cancelAttempt));

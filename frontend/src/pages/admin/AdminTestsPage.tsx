@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Copy,
@@ -15,6 +15,7 @@ import { AdminLayout } from '../../components/layout/AdminLayout';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { Pagination } from '../../components/ui/Pagination';
 import { TableSkeleton } from '../../components/ui/Skeleton';
 import { api, ApiError } from '../../services/api';
 import { useToast } from '../../contexts/ToastContext';
@@ -27,6 +28,8 @@ export function AdminTestsPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [page, setPage] = useState(1);
+  const limit = 8;
 
   const [deleteTarget, setDeleteTarget] = useState<MockTest | null>(null);
   const [editTarget, setEditTarget] = useState<MockTest | null>(null);
@@ -54,6 +57,15 @@ export function AdminTestsPage() {
   useEffect(() => {
     loadTests();
   }, [loadTests]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, statusFilter, limit]);
+
+  const paginatedTests = useMemo(
+    () => tests.slice((page - 1) * limit, page * limit),
+    [tests, page, limit]
+  );
 
   const handlePublishToggle = async (test: MockTest) => {
     const nextStatus: TestStatus =
@@ -205,7 +217,7 @@ export function AdminTestsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                {tests.map((test) => (
+                {paginatedTests.map((test) => (
                   <tr key={test._id} className="hover:bg-neutral-50/70 dark:hover:bg-neutral-800/40">
                     <td className="px-4 py-3">
                       <p className="font-medium text-neutral-900 dark:text-neutral-100">{test.title}</p>
@@ -288,6 +300,13 @@ export function AdminTestsPage() {
                 ))}
               </tbody>
             </table>
+            <Pagination
+              page={page}
+              limit={limit}
+              total={tests.length}
+              onPageChange={setPage}
+              itemLabel="mock tests"
+            />
           </div>
         )}
       </div>

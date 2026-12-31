@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays,
   CheckCircle2,
@@ -17,6 +17,7 @@ import { PdfViewerModal } from '../../components/ui/PdfViewerModal';
 import { Badge } from '../../components/ui/Badge';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { Pagination } from '../../components/ui/Pagination';
 import { TableSkeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../contexts/ToastContext';
 import { api, ApiError } from '../../services/api';
@@ -30,6 +31,13 @@ export function AdminTimetablesPage() {
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<StudyTimetable | null>(null);
   const [activeDay, setActiveDay] = useState<number>(1);
+  const [page, setPage] = useState(1);
+  const limit = 8;
+
+  const pagedTimetables = useMemo(
+    () => timetables.slice((page - 1) * limit, page * limit),
+    [timetables, page, limit]
+  );
 
   // Create / Edit modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -320,7 +328,7 @@ export function AdminTimetablesPage() {
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
             {/* Left: Timetable List */}
             <div className="xl:col-span-4 min-w-0 space-y-3">
-              {timetables.map((t) => {
+              {pagedTimetables.map((t) => {
                 const totalTasks = (t.dailySchedules || []).reduce(
                   (sum, d) => sum + (d.tasks?.length || 0),
                   0
@@ -398,6 +406,17 @@ export function AdminTimetablesPage() {
                   </div>
                 );
               })}
+              {timetables.length > limit && (
+                <div className="overflow-hidden rounded-lg border border-neutral-200 dark:border-neutral-800">
+                  <Pagination
+                    page={page}
+                    limit={limit}
+                    total={timetables.length}
+                    onPageChange={setPage}
+                    itemLabel="timetables"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Right: Daily Timetable Builder & PDF Manager */}

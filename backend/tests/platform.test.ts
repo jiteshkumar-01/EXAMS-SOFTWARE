@@ -153,7 +153,7 @@ describe('Complete Exam Instructions, Dual PDF, Evaluation, Ranking & Analytics 
     const pub = await request(app)
       .post(`/api/admin/tests/${createdTestId}/publish`)
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ status: 'published' });
+      .send({ status: 'published', confirmVerified: true });
     expect(pub.status).toBe(200);
   });
 

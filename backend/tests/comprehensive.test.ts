@@ -126,7 +126,7 @@ describe('MockTest Pro Comprehensive Suite: Attempts, GridFS PDFs, Hindi UTF-8 &
     const pubRes = await request(app)
       .post(`/api/admin/tests/${testId}/publish`)
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ status: 'published' });
+      .send({ status: 'published', confirmVerified: true });
     expect(pubRes.status).toBe(200);
 
     // 0/2 attempts used
