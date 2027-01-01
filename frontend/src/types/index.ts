@@ -62,8 +62,22 @@ export interface ExtractionSummary {
   missingDiagramsCount: number;
   duplicateWarnings: string[];
   numberingWarnings?: string[];
+  missingQuestionNumbers?: number[];
+  verifiedCount?: number;
+  needsReviewCount?: number;
+  flaggedCount?: number;
+  excludedCount?: number;
   verifiedByAdmin: boolean;
   answerKeyVerified?: boolean;
+}
+
+export interface SourceCropBox {
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  confidence?: number;
 }
 
 export interface Question {
@@ -74,6 +88,7 @@ export interface Question {
   section: string;
   questionText: string;
   hasImage?: boolean;
+  sourceCrop?: SourceCropBox | null;
   questionImage?: {
     originalName: string;
     storedName: string;
@@ -100,6 +115,7 @@ export interface Question {
     status: 'verified' | 'needs_review' | 'flagged' | 'ocr_required';
     flags: string[];
     sourcePage: number;
+    sourceCrop?: SourceCropBox;
   };
 }
 

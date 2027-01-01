@@ -80,6 +80,11 @@ export interface ITest extends Document {
     missingDiagramsCount: number;
     duplicateWarnings: string[];
     numberingWarnings: string[];
+    missingQuestionNumbers?: number[];
+    verifiedCount?: number;
+    needsReviewCount?: number;
+    flaggedCount?: number;
+    excludedCount?: number;
     verifiedByAdmin: boolean;
     answerKeyVerified: boolean;
   };
@@ -204,6 +209,11 @@ const testSchema = new Schema<ITest>(
       missingDiagramsCount: { type: Number, default: 0 },
       duplicateWarnings: { type: [String], default: [] },
       numberingWarnings: { type: [String], default: [] },
+      missingQuestionNumbers: { type: [Number], default: [] },
+      verifiedCount: { type: Number, default: 0 },
+      needsReviewCount: { type: Number, default: 0 },
+      flaggedCount: { type: Number, default: 0 },
+      excludedCount: { type: Number, default: 0 },
       verifiedByAdmin: { type: Boolean, default: false },
       answerKeyVerified: { type: Boolean, default: false }
     },

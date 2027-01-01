@@ -10,6 +10,15 @@ const pdfjsRoot = path.dirname(require.resolve('pdfjs-dist/package.json'));
 const CMAP_URL = path.join(pdfjsRoot, 'cmaps') + path.sep;
 const STANDARD_FONT_DATA_URL = path.join(pdfjsRoot, 'standard_fonts') + path.sep;
 
+export interface SourceCropBox {
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  confidence: number;
+}
+
 export interface ExtractedQuestionCandidate {
   questionNumber: number;
   section: string;
@@ -34,6 +43,7 @@ export interface ExtractedQuestionCandidate {
     status: ExtractionStatus;
     flags: string[];
     sourcePage: number;
+    sourceCrop?: SourceCropBox;
   };
 }
 
@@ -49,6 +59,11 @@ export interface ExtractionReport {
     missingDiagramsCount: number;
     duplicateWarnings: string[];
     numberingWarnings: string[];
+    missingQuestionNumbers: number[];
+    verifiedCount: number;
+    needsReviewCount: number;
+    flaggedCount: number;
+    excludedCount: number;
     verifiedByAdmin: boolean;
     answerKeyVerified: boolean;
   };
@@ -60,11 +75,20 @@ interface PositionedItem {
   x: number;
   y: number;
   width: number;
+  height: number;
 }
 
 interface PageTextLine {
   y: number;
+  minX: number;
+  maxX: number;
+  topY: number;
+  bottomY: number;
   text: string;
+}
+
+function normalizeDevanagariDigits(text: string): string {
+  return text.replace(/[\u0966-\u096F]/g, (d) => String(d.charCodeAt(0) - 0x0966));
 }
 
 function detectLanguage(text: string): 'en' | 'hi' | 'bilingual' {
@@ -247,14 +271,16 @@ function isSummaryOrSyllabusLine(line: string): boolean {
 }
 
 function parseInlineOptions(line: string): Partial<Record<AnswerOption, string>> | null {
+  const hiMap: Record<string, AnswerOption> = { अ: 'A', ब: 'B', स: 'C', द: 'D' };
   const pattern =
-    /(?:^|\s)(?:\(([A-Da-d])\)|([A-Da-d])[.)])\s+(.+?)(?=(?:\s+(?:\([A-Da-d]\)|[A-Da-d][.)])\s+)|$)/g;
+    /(?:^|\s)(?:\(([A-Da-dअ-द])\)|([A-Da-dअ-द])[.)])\s+(.+?)(?=(?:\s+(?:\([A-Da-dअ-द]\)|[A-Da-dअ-द][.)])\s+)|$)/g;
   const found: Partial<Record<AnswerOption, string>> = {};
   let count = 0;
   let match: RegExpExecArray | null;
 
   while ((match = pattern.exec(line)) !== null) {
-    const letter = (match[1] || match[2]).toUpperCase() as AnswerOption;
+    const rawKey = match[1] || match[2];
+    const letter = (hiMap[rawKey] || rawKey.toUpperCase()) as AnswerOption;
     const val = match[3].trim();
     if (['A', 'B', 'C', 'D'].includes(letter) && val) {
       found[letter] = val;
@@ -285,19 +311,24 @@ function matchSingleOptionStart(line: string): { letter: AnswerOption; text: str
 }
 
 function matchQuestionStart(line: string): { num: number; text: string } | null {
-  const trimmed = line.trim();
+  const trimmed = normalizeDevanagariDigits(line.trim());
   if (isSummaryOrSyllabusLine(trimmed)) return null;
 
   const qm =
-    /^(?:Q\.?\s*|Question\s+|प्रश्न\s*)(\d{1,3})\s*[.):\-–]?\s*(.*)$/i.exec(trimmed);
+    /^(?:Q\.?\s*|Question\s+|प्रश्न\s*|प्र\.?\s*)(\d{1,3})\s*[.):\-–]?\s*(.*)$/i.exec(trimmed);
   if (qm) {
-    return { num: Number(qm[1]), text: qm[2].trim() };
+    const n = Number(qm[1]);
+    if (n >= 1 && n <= 300) {
+      return { num: n, text: qm[2].trim() };
+    }
   }
-  const numDot = /^(\d{1,3})\s*[.)]\s+(.+)$/.exec(trimmed);
+  const numDot = /^(\d{1,3})\s*[.)]\s*(.*)$/.exec(trimmed);
   if (numDot) {
     const n = Number(numDot[1]);
-    if (n >= 1 && n <= 300) {
-      return { num: n, text: numDot[2].trim() };
+    const rest = numDot[2].trim();
+    // Avoid matching standalone page numbers or decimals unless there's text or it's clearly a numbered stem
+    if (n >= 1 && n <= 300 && (rest.length > 0 || /^\d{1,3}[.)]$/.test(trimmed))) {
+      return { num: n, text: rest };
     }
   }
   return null;
@@ -334,9 +365,20 @@ function groupItemsIntoLines(subset: PositionedItem[]): PageTextLine[] {
       bucket.items.sort((a, b) => a.x - b.x);
       let lineText = '';
       let prevItem: PositionedItem | null = null;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let topY = -Infinity;
+      let bottomY = Infinity;
+
       for (const it of bucket.items) {
         const piece = it.str.normalize('NFC');
         if (!piece) continue;
+        minX = Math.min(minX, it.x);
+        maxX = Math.max(maxX, it.x + Math.max(it.width, piece.length * 4));
+        const h = Math.max(it.height || 11, 8);
+        topY = Math.max(topY, it.y + h);
+        bottomY = Math.min(bottomY, it.y - 2);
+
         if (!prevItem) {
           lineText = piece;
         } else {
@@ -351,6 +393,10 @@ function groupItemsIntoLines(subset: PositionedItem[]): PageTextLine[] {
       }
       return {
         y: bucket.y,
+        minX: minX === Infinity ? 0 : minX,
+        maxX: maxX === -Infinity ? 0 : maxX,
+        topY: topY === -Infinity ? bucket.y + 11 : topY,
+        bottomY: bottomY === Infinity ? bucket.y - 2 : bottomY,
         text: normalizeDevanagariText(lineText.replace(/\s+/g, ' ').trim())
       };
     })
@@ -405,19 +451,23 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
     }
 
     const items: PositionedItem[] = (
-      textContent.items as Array<{ str?: string; transform?: number[]; width?: number }>
+      textContent.items as Array<{ str?: string; transform?: number[]; width?: number; height?: number }>
     )
       .filter((it) => (it.str || '').trim().length > 0)
       .map((it) => ({
         str: (it.str || '').trim().normalize('NFC'),
         x: it.transform ? it.transform[4] : 0,
         y: it.transform ? Math.round(it.transform[5]) : 0,
-        width: it.width ?? 0
+        width: it.width ?? 0,
+        height: it.height ?? (it.transform ? Math.abs(it.transform[3]) : 11)
       }));
 
-    const marginItems = items.filter((it) => it.y > vp.height - 55 || it.y < 55);
+    const marginItems = items.filter((it) => it.y > vp.height - 36 || it.y < 36);
     const marginLines = groupItemsIntoLines(marginItems);
     for (const ml of marginLines) {
+      if (matchQuestionStart(ml.text) || matchSingleOptionStart(ml.text) || isSectionHeader(ml.text)) {
+        continue;
+      }
       const norm = normalizeForHeaderFooter(ml.text);
       if (!norm) continue;
       const pagesSet = marginFrequency.get(norm) || new Set<number>();
@@ -443,18 +493,32 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
     }
   }
 
-  const pageLines: Array<{ page: number; lines: string[]; hasImages: boolean; sparseText: boolean }> = [];
+  const pageLines: Array<{
+    page: number;
+    width: number;
+    height: number;
+    lines: PageTextLine[];
+    hasImages: boolean;
+    sparseText: boolean;
+  }> = [];
   let fullSnippet = '';
 
   // Pass 2: Filter out header/footer margin items and reconstruct reading order (1-col or 2-col)
   for (const rp of rawPages) {
     const bodyItems = rp.items.filter((it) => {
-      const inMargin = it.y > rp.height - 55 || it.y < 55;
+      const inMargin = it.y > rp.height - 36 || it.y < 36;
       if (!inMargin) return true;
 
       // Check if this margin item belongs to a repeated header/footer line or explicit margin metadata
       const matchingLine = rp.marginLines.find((ml) => Math.abs(ml.y - it.y) <= 4);
       if (matchingLine) {
+        if (
+          matchQuestionStart(matchingLine.text) ||
+          matchSingleOptionStart(matchingLine.text) ||
+          isSectionHeader(matchingLine.text)
+        ) {
+          return true;
+        }
         const norm = normalizeForHeaderFooter(matchingLine.text);
         if (repeatedMarginNorms.has(norm) || isMarginMetadataLine(matchingLine.text)) {
           return false;
@@ -466,16 +530,21 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
     const midX = rp.width / 2 - 5;
     const leftItems = bodyItems.filter((it) => it.x < midX);
     const rightItems = bodyItems.filter((it) => it.x >= midX);
+    const leftGrouped = groupItemsIntoLines(leftItems);
+    const rightGrouped = groupItemsIntoLines(rightItems);
+    const leftQCount = leftGrouped.filter((l) => Boolean(matchQuestionStart(l.text))).length;
+    const rightQCount = rightGrouped.filter((l) => Boolean(matchQuestionStart(l.text))).length;
     const hasTwoColumns =
-      leftItems.length >= 8 &&
-      rightItems.length >= 8 &&
-      rightItems.some((it) => /^(?:Q\.?\s*)?\d{1,3}\s*[.)]/i.test(it.str));
+      leftItems.length >= 6 &&
+      rightItems.length >= 6 &&
+      leftQCount >= 1 &&
+      rightQCount >= 1;
 
     const lines = hasTwoColumns
-      ? [...groupItemsIntoLines(leftItems).map((l) => l.text), ...groupItemsIntoLines(rightItems).map((l) => l.text)]
-      : groupItemsIntoLines(bodyItems).map((l) => l.text);
+      ? [...leftGrouped, ...rightGrouped]
+      : groupItemsIntoLines(bodyItems);
 
-    const pageText = lines.join('\n');
+    const pageText = lines.map((l) => l.text).join('\n');
     const nonWsLen = pageText.replace(/\s+/g, '').length;
     const sparseText = nonWsLen < 35;
 
@@ -483,37 +552,96 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
       fullSnippet += (fullSnippet ? '\n' : '') + pageText.slice(0, 500);
     }
 
-    pageLines.push({ page: rp.page, lines, hasImages: rp.hasImages, sparseText });
+    pageLines.push({
+      page: rp.page,
+      width: rp.width,
+      height: rp.height,
+      lines,
+      hasImages: rp.hasImages,
+      sparseText
+    });
   }
 
   const questions: ExtractedQuestionCandidate[] = [];
   let currentSection = 'General';
   let current: ExtractedQuestionCandidate | null = null;
+  let currentBoxes: Array<{ page: number; width: number; height: number; line: PageTextLine }> = [];
   let activeOption: AnswerOption | null = null;
   let ocrRequiredCount = 0;
 
   const finalizeCurrent = () => {
     if (!current) return;
     const opts = current.options;
-    const filledCount = (['A', 'B', 'C', 'D'] as AnswerOption[]).filter((k) => Boolean(opts[k])).length;
+    const filledKeys = (['A', 'B', 'C', 'D'] as AnswerOption[]).filter((k) => Boolean(opts[k]?.trim()));
+    const filledCount = filledKeys.length;
+
+    // Compute bounding box crop on sourcePage
+    const pageBoxes = currentBoxes.filter((b) => b.page === current!.extraction.sourcePage);
+    if (pageBoxes.length > 0) {
+      const pw = pageBoxes[0].width || 595;
+      const ph = pageBoxes[0].height || 842;
+      const padX = 12;
+      const padY = 10;
+      const minX = Math.max(0, Math.min(...pageBoxes.map((b) => b.line.minX)) - padX);
+      const maxX = Math.min(pw, Math.max(...pageBoxes.map((b) => b.line.maxX)) + padX);
+      const maxTopY = Math.min(ph, Math.max(...pageBoxes.map((b) => b.line.topY)) + padY);
+      const minBottomY = Math.max(0, Math.min(...pageBoxes.map((b) => b.line.bottomY)) - padY);
+
+      const normX = Math.max(0, Math.min(0.95, minX / pw));
+      const normY = Math.max(0, Math.min(0.95, (ph - maxTopY) / ph));
+      const normW = Math.max(0.15, Math.min(1 - normX, (maxX - minX) / pw));
+      const normH = Math.max(0.04, Math.min(1 - normY, (maxTopY - minBottomY) / ph));
+      const spansMultiplePages = currentBoxes.some((b) => b.page !== current!.extraction.sourcePage);
+
+      current.extraction.sourceCrop = {
+        page: current.extraction.sourcePage,
+        x: Number(normX.toFixed(4)),
+        y: Number(normY.toFixed(4)),
+        width: Number(normW.toFixed(4)),
+        height: Number(normH.toFixed(4)),
+        confidence: spansMultiplePages ? 0.65 : 0.92
+      };
+    }
+
+    current.questionText = normalizeDevanagariText(current.questionText);
+    current.options = {
+      A: normalizeDevanagariText(current.options.A),
+      B: normalizeDevanagariText(current.options.B),
+      C: normalizeDevanagariText(current.options.C),
+      D: normalizeDevanagariText(current.options.D)
+    };
+
+    const combined = `${current.questionText} ${current.options.A} ${current.options.B} ${current.options.C} ${current.options.D}`.normalize('NFC');
+    current.language = detectLanguage(combined);
+
+    let confidence = current.extraction.flags.includes('IMAGE_DETECTED_ON_PAGE') ? 0.8 : 0.95;
 
     if (filledCount < 4) {
-      current.extraction.flags.push('MISSING_OPTIONS');
-      current.extraction.confidence = Math.min(current.extraction.confidence, 0.55);
-      current.extraction.status = 'needs_review';
-    }
-    if (!current.questionText || current.questionText.length < 5) {
-      current.extraction.flags.push('INCOMPLETE_QUESTION_TEXT');
-      current.extraction.confidence = Math.min(current.extraction.confidence, 0.4);
-      current.extraction.status = 'flagged';
+      if (!current.extraction.flags.includes('MISSING_OPTIONS')) {
+        current.extraction.flags.push('MISSING_OPTIONS');
+      }
+      confidence = Math.min(confidence, 0.45);
+    } else {
+      // Check for duplicate options (e.g. A === B)
+      const normOpts = filledKeys.map((k) => current!.options[k].trim().toLowerCase());
+      if (new Set(normOpts).size < 4) {
+        current.extraction.flags.push('DUPLICATE_OPTIONS');
+        confidence = Math.min(confidence, 0.72);
+      }
     }
 
-    // Check for any remaining suspicious metadata contamination
-    const combined = `${current.questionText} ${opts.A} ${opts.B} ${opts.C} ${opts.D}`.normalize('NFC');
+    if (!current.questionText || current.questionText.length < 5) {
+      if (!current.extraction.flags.includes('INCOMPLETE_QUESTION_TEXT')) {
+        current.extraction.flags.push('INCOMPLETE_QUESTION_TEXT');
+      }
+      confidence = Math.min(confidence, 0.35);
+    }
+
     if (detectMetadataContamination(combined)) {
-      current.extraction.flags.push('SUSPICIOUS_METADATA');
-      current.extraction.confidence = Math.min(current.extraction.confidence, 0.5);
-      current.extraction.status = 'needs_review';
+      if (!current.extraction.flags.includes('SUSPICIOUS_METADATA')) {
+        current.extraction.flags.push('SUSPICIOUS_METADATA');
+      }
+      confidence = Math.min(confidence, 0.65);
     }
 
     const corruption = detectCorruptedDevanagari(combined);
@@ -524,25 +652,35 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
       if (!current.extraction.flags.includes('HINDI_TEXT_CORRUPTED')) {
         current.extraction.flags.push('HINDI_TEXT_CORRUPTED');
       }
-      current.extraction.confidence = Math.min(current.extraction.confidence, 0.35);
-      current.extraction.status = 'ocr_required';
+      confidence = Math.min(confidence, 0.35);
     }
 
-    // Never auto-verify extracted questions just because extraction completed
-    if (current.extraction.status === 'verified') {
+    current.extraction.confidence = Number(confidence.toFixed(2));
+
+    // Confidence-based verification (independent of answer key):
+    // High confidence (>= 0.85, zero flags) -> verified
+    // Low confidence (< 0.55 or critical flags) -> ocr_required / flagged
+    // Medium confidence -> needs_review
+    if (
+      current.extraction.flags.includes('HINDI_TEXT_CORRUPTED') ||
+      current.extraction.flags.includes('OCR_VERIFICATION_REQUIRED')
+    ) {
+      current.extraction.status = 'ocr_required';
+    } else if (
+      confidence < 0.55 ||
+      current.extraction.flags.includes('INCOMPLETE_QUESTION_TEXT') ||
+      current.extraction.flags.includes('MISSING_OPTIONS')
+    ) {
+      current.extraction.status = 'flagged';
+    } else if (confidence >= 0.85 && current.extraction.flags.length === 0) {
+      current.extraction.status = 'verified';
+    } else {
       current.extraction.status = 'needs_review';
     }
 
-    current.questionText = normalizeDevanagariText(current.questionText);
-    current.options = {
-      A: normalizeDevanagariText(current.options.A),
-      B: normalizeDevanagariText(current.options.B),
-      C: normalizeDevanagariText(current.options.C),
-      D: normalizeDevanagariText(current.options.D)
-    };
-    current.language = detectLanguage(combined);
     questions.push(current);
     current = null;
+    currentBoxes = [];
     activeOption = null;
   };
 
@@ -574,7 +712,8 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
       continue;
     }
 
-    for (const line of pageObj.lines) {
+    for (const lineObj of pageObj.lines) {
+      const line = lineObj.text;
       const sectionHit = isSectionHeader(line);
       if (sectionHit) {
         finalizeCurrent();
@@ -594,10 +733,11 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
       const isLikelyWrappedNumberInStem =
         qHit &&
         current &&
-        !/^(?:Q\.?\s*|Question\s+|प्रश्न\s*)/i.test(line.trim()) &&
+        !/^(?:Q\.?\s*|Question\s+|प्रश्न\s*|प्र\.?\s*)/i.test(line.trim()) &&
         !activeOption &&
         !current.options.A &&
         qHit.num < current.questionNumber &&
+        qHit.num !== current.questionNumber + 1 &&
         qHit.num !== 1;
 
       if (qHit && !isLikelyWrappedNumberInStem) {
@@ -621,13 +761,14 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
           questionType: pageObj.hasImages ? 'image_mcq' : 'mcq',
           displayOrder: questions.length + 1,
           extraction: {
-            confidence: pageObj.hasImages ? 0.8 : 0.9,
+            confidence: pageObj.hasImages ? 0.8 : 0.95,
             answerConfidence: 0,
-            status: 'needs_review',
+            status: 'verified',
             flags,
             sourcePage: pageObj.page
           }
         };
+        currentBoxes = [{ page: pageObj.page, width: pageObj.width, height: pageObj.height, line: lineObj }];
         activeOption = null;
         if (trailingSec) {
           currentSection = trailingSec;
@@ -636,6 +777,8 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
       }
 
       if (!current) continue;
+
+      currentBoxes.push({ page: pageObj.page, width: pageObj.width, height: pageObj.height, line: lineObj });
 
       const inlineOpts = parseInlineOptions(line);
       if (inlineOpts) {
@@ -674,9 +817,12 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
 
   finalizeCurrent();
 
-  // Duplicate detection & numbering checks
+  // Duplicate detection, section validation & numbering checks
   const seen = new Map<string, number>();
   const duplicateWarnings: string[] = [];
+  const distinctSections = new Set(questions.map((q) => q.section).filter((s) => s !== 'General'));
+  const hasHindiSection = distinctSections.has('Hindi');
+
   for (const q of questions) {
     const norm = q.questionText.toLowerCase().replace(/[^a-z0-9\u0900-\u097F]/g, '').slice(0, 80);
     if (norm.length > 15) {
@@ -685,11 +831,34 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
         duplicateWarnings.push(`Q.${q.questionNumber} may duplicate Q.${prevNum}`);
         if (!q.extraction.flags.includes('POSSIBLE_DUPLICATE')) {
           q.extraction.flags.push('POSSIBLE_DUPLICATE');
-          q.extraction.status = 'needs_review';
         }
+        q.extraction.confidence = Math.min(q.extraction.confidence, 0.65);
+        if (q.extraction.status === 'verified') q.extraction.status = 'needs_review';
       } else {
         seen.set(norm, q.questionNumber);
       }
+    }
+
+    // Section validation: flag General when test has named sections, or Hindi-script question in non-Hindi section
+    if (q.section === 'General' && distinctSections.size > 0) {
+      if (!q.extraction.flags.includes('SECTION_UNCERTAIN')) {
+        q.extraction.flags.push('SECTION_UNCERTAIN');
+      }
+      q.extraction.confidence = Math.min(q.extraction.confidence, 0.75);
+      if (q.extraction.status === 'verified') q.extraction.status = 'needs_review';
+    } else if (
+      hasHindiSection &&
+      q.language === 'hi' &&
+      q.section !== 'Hindi' &&
+      ['General Intelligence & Reasoning', 'General Knowledge & General Awareness', 'Elementary Mathematics'].includes(
+        q.section
+      )
+    ) {
+      if (!q.extraction.flags.includes('SECTION_MISMATCH')) {
+        q.extraction.flags.push('SECTION_MISMATCH');
+      }
+      q.extraction.confidence = Math.min(q.extraction.confidence, 0.72);
+      if (q.extraction.status === 'verified') q.extraction.status = 'needs_review';
     }
   }
 
@@ -697,8 +866,11 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
   let missingOptionsCount = 0;
   let missingAnswersCount = 0;
   let missingDiagramsCount = 0;
+  let verifiedCount = 0;
+  let needsReviewCount = 0;
+  let flaggedCount = 0;
   const numberingWarnings: string[] = [];
-  const seenNumbers = new Set<number>();
+  const seenNumbers = new Map<number, number>();
 
   for (let i = 0; i < questions.length; i++) {
     const q = questions[i];
@@ -709,10 +881,40 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
       missingAnswersCount++;
     }
     if (q.extraction.flags.includes('IMAGE_DETECTED_ON_PAGE')) missingDiagramsCount++;
+
     if (seenNumbers.has(q.questionNumber)) {
       numberingWarnings.push(`Duplicate question number Q.${q.questionNumber}`);
+      if (!q.extraction.flags.includes('DUPLICATE_QUESTION_NUMBER')) {
+        q.extraction.flags.push('DUPLICATE_QUESTION_NUMBER');
+      }
+      q.extraction.confidence = Math.min(q.extraction.confidence, 0.45);
+      q.extraction.status = 'flagged';
+    } else {
+      seenNumbers.set(q.questionNumber, i);
     }
-    seenNumbers.add(q.questionNumber);
+
+    if (q.extraction.status === 'verified') verifiedCount++;
+    else if (q.extraction.status === 'needs_review') needsReviewCount++;
+    else flaggedCount++;
+  }
+
+  // Detect missing question numbers (e.g., 1..80)
+  const missingQuestionNumbers: number[] = [];
+  if (questions.length >= 3) {
+    const maxQ = Math.max(...questions.map((q) => q.questionNumber));
+    const upperBound = Math.min(maxQ, 300);
+    for (let n = 1; n <= upperBound; n++) {
+      if (!seenNumbers.has(n)) {
+        missingQuestionNumbers.push(n);
+      }
+    }
+    if (missingQuestionNumbers.length > 0 && missingQuestionNumbers.length <= 20) {
+      numberingWarnings.push(
+        `Missing question number(s): ${missingQuestionNumbers.map((n) => `Q.${n}`).join(', ')}`
+      );
+    } else if (missingQuestionNumbers.length > 20) {
+      numberingWarnings.push(`${missingQuestionNumbers.length} question numbers are missing between 1 and ${upperBound}`);
+    }
   }
 
   await loadingTask.destroy();
@@ -729,7 +931,12 @@ export async function extractQuestionsFromPdfBuffer(buffer: Buffer): Promise<Ext
       missingDiagramsCount,
       duplicateWarnings,
       numberingWarnings,
-      verifiedByAdmin: false,
+      missingQuestionNumbers,
+      verifiedCount,
+      needsReviewCount,
+      flaggedCount,
+      excludedCount: 0,
+      verifiedByAdmin: questions.length > 0 && needsReviewCount === 0 && flaggedCount === 0,
       answerKeyVerified: false
     },
     extractedTextSnippet: fullSnippet.slice(0, 1500)
@@ -775,13 +982,14 @@ export async function parseAnswerKeyDetailed(
     await loadingTask.destroy();
   }
 
+  const normalizedText = normalizeDevanagariDigits(text);
   const hiMap: Record<string, AnswerOption> = { अ: 'A', ब: 'B', स: 'C', द: 'D' };
   const map = new Map<number, ParsedAnswerEntry>();
 
   const regex =
     /(?:Q\.?\s*|Question\s*|प्रश्न\s*)?(\d{1,3})\s*[.):\-–]\s*\(?([A-Da-dअ-द])\)?(?:\s*(?:Exp(?:lanation)?|Sol(?:ution)?|व्याख्या)\s*[:\-–]\s*([^\n]+))?/gi;
   let m: RegExpExecArray | null;
-  while ((m = regex.exec(text)) !== null) {
+  while ((m = regex.exec(normalizedText)) !== null) {
     const num = Number(m[1]);
     const rawAns = m[2];
     const ans = (hiMap[rawAns] || rawAns.toUpperCase()) as AnswerOption;

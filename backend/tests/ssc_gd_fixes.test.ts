@@ -119,8 +119,9 @@ describe('SSC GD Mock Test Pro: Hindi Unicode, 4-Section Detection, Template & >
     expect(report.questions[0].section).toBe('General Knowledge & General Awareness');
     expect(report.questions[0].questionText).not.toContain('ELEMENTARY MATHEMATICS');
     expect(report.questions[1].section).toBe('Elementary Mathematics');
-    // Extracted questions must NOT be auto-verified
-    expect(report.questions[0].extraction.status).toBe('needs_review');
+    // High-confidence validated questions are verified, while answer key remains unverified
+    expect(report.questions[0].extraction.status).toBe('verified');
+    expect(report.summary.answerKeyVerified).toBe(false);
   });
 
   it('3. Downloads SSC GD 4-section PDF template and extracts all 4 sections + Hindi UTF-8 accurately', async () => {

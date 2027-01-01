@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AdminLayout } from '../../components/layout/AdminLayout';
 import { PdfPageCropper } from '../../components/admin/PdfPageCropper';
+import { PdfQuestionCrop } from '../../components/ui/PdfQuestionCrop';
 import { Badge, statusToVariant } from '../../components/ui/Badge';
 import { DEFAULT_PAGE_SIZE, Pagination } from '../../components/ui/Pagination';
 import { TableSkeleton } from '../../components/ui/Skeleton';
@@ -69,9 +70,13 @@ export function AdminTestExtractionPage() {
       durationUsedSeconds: number;
     }>;
   } | null>(null);
-  const [filterStatus, setFilterStatus] = useState<'all' | 'needs_review' | 'ocr_required' | 'verified'>('all');
+  const [filterStatus, setFilterStatus] = useState<
+    'all' | 'review_queue' | 'needs_review' | 'ocr_required' | 'verified' | 'excluded'
+  >('all');
   const [filterSection, setFilterSection] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [showCropPreviewAll, setShowCropPreviewAll] = useState(true);
   const [page, setPage] = useState(1);
   const limit = DEFAULT_PAGE_SIZE;
   const [editing, setEditing] = useState<Question | null>(null);
@@ -148,9 +153,13 @@ export function AdminTestExtractionPage() {
     return questions.filter((q) => {
       const st = q.extraction?.status;
       if (filterSection !== 'all' && q.section !== filterSection) return false;
+      if (filterStatus === 'review_queue' && st !== 'needs_review' && st !== 'ocr_required' && st !== 'flagged') {
+        return false;
+      }
       if (filterStatus === 'ocr_required' && st !== 'ocr_required' && st !== 'flagged') return false;
       if (filterStatus === 'needs_review' && st !== 'needs_review') return false;
-      if (filterStatus === 'verified' && st !== 'verified') return false;
+      if (filterStatus === 'verified' && (st !== 'verified' || q.isExcluded)) return false;
+      if (filterStatus === 'excluded' && !q.isExcluded) return false;
       if (qLower) {
         const hay = `${q.questionNumber} ${q.section} ${q.questionText} ${q.options.A} ${q.options.B} ${q.options.C} ${q.options.D}`.toLowerCase();
         if (!hay.includes(qLower)) return false;
@@ -298,6 +307,20 @@ export function AdminTestExtractionPage() {
     }
   };
 
+  const toggleSelectId = (qId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(qId)) next.delete(qId);
+      else next.add(qId);
+      return next;
+    });
+  };
+
+  const targetBulkIds = useMemo(() => {
+    if (selectedIds.size > 0) return Array.from(selectedIds);
+    return filteredQuestions.map((q) => q._id);
+  }, [selectedIds, filteredQuestions]);
+
   const handleBulkSectionOnly = async () => {
     if (!id || !bulkSection.trim()) {
       toast('warning', 'Select or enter a section name');
@@ -307,14 +330,15 @@ export function AdminTestExtractionPage() {
       const res = await api.post<{ test: MockTest; questions: Question[] }>(
         `/api/admin/tests/${id}/questions/bulk`,
         {
-          questionIds: filteredQuestions.map((q) => q._id),
+          questionIds: targetBulkIds,
           section: bulkSection.trim()
         }
       );
       setTest(res.test);
       setQuestions(res.questions);
       setBulkSection('');
-      toast('success', 'Bulk section updated', `Assigned ${filteredQuestions.length} question(s) to ${bulkSection.trim()}`);
+      setSelectedIds(new Set());
+      toast('success', 'Bulk section updated', `Assigned ${targetBulkIds.length} question(s) to ${bulkSection.trim()}`);
     } catch (err) {
       toast('error', 'Bulk update failed', err instanceof ApiError ? err.message : 'Error');
     }
@@ -326,7 +350,7 @@ export function AdminTestExtractionPage() {
       const res = await api.post<{ test: MockTest; questions: Question[] }>(
         `/api/admin/tests/${id}/questions/bulk`,
         {
-          questionIds: filteredQuestions.map((q) => q._id),
+          questionIds: targetBulkIds,
           markVerified: true,
           section: bulkSection.trim() || undefined
         }
@@ -334,9 +358,51 @@ export function AdminTestExtractionPage() {
       setTest(res.test);
       setQuestions(res.questions);
       setBulkSection('');
-      toast('success', 'Bulk update complete');
+      setSelectedIds(new Set());
+      toast('success', 'Validated questions verified');
     } catch (err) {
       toast('error', 'Bulk update failed', err instanceof ApiError ? err.message : 'Error');
+    }
+  };
+
+  const handleBulkReprocess = async () => {
+    if (!id || selectedIds.size === 0) return;
+    setSaving(true);
+    try {
+      const res = await api.post<{ test: MockTest; questions: Question[] }>(
+        `/api/admin/tests/${id}/questions/bulk`,
+        {
+          questionIds: Array.from(selectedIds),
+          reprocess: true
+        }
+      );
+      setTest(res.test);
+      setQuestions(res.questions);
+      setSelectedIds(new Set());
+      toast('success', 'Selected questions reprocessed');
+    } catch (err) {
+      toast('error', 'Bulk reprocess failed', err instanceof ApiError ? err.message : 'Error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleBulkExclude = async () => {
+    if (!id || selectedIds.size === 0) return;
+    try {
+      const res = await api.post<{ test: MockTest; questions: Question[] }>(
+        `/api/admin/tests/${id}/questions/bulk`,
+        {
+          questionIds: Array.from(selectedIds),
+          isExcluded: true
+        }
+      );
+      setTest(res.test);
+      setQuestions(res.questions);
+      setSelectedIds(new Set());
+      toast('success', 'Selected questions excluded');
+    } catch (err) {
+      toast('error', 'Exclude failed', err instanceof ApiError ? err.message : 'Error');
     }
   };
 
@@ -451,10 +517,13 @@ export function AdminTestExtractionPage() {
   }
 
   const summary = test.extractionSummary;
-  const reviewCount = questions.filter((q) => q.extraction?.status === 'needs_review').length;
-  const ocrCount = questions.filter(
-    (q) => q.extraction?.status === 'ocr_required' || q.extraction?.status === 'flagged'
+  const verifiedCount = questions.filter((q) => q.extraction?.status === 'verified' && !q.isExcluded).length;
+  const reviewCount = questions.filter((q) => q.extraction?.status === 'needs_review' && !q.isExcluded).length;
+  const invalidCount = questions.filter(
+    (q) => (q.extraction?.status === 'ocr_required' || q.extraction?.status === 'flagged') && !q.isExcluded
   ).length;
+  const excludedCount = questions.filter((q) => q.isExcluded).length;
+  const queueCount = reviewCount + invalidCount;
 
   return (
     <AdminLayout title={`Extraction Studio — ${test.title}`}>
@@ -498,38 +567,49 @@ export function AdminTestExtractionPage() {
         </div>
 
         {/* Quality Control Metrics */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 text-xs">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7 text-xs">
           <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
             <span className="text-neutral-500 block">PDF Pages</span>
-            <span className="text-lg font-semibold">{summary?.totalPages ?? test.pdf.pageCount}</span>
+            <span className="text-lg font-semibold tabular-nums">{summary?.totalPages ?? test.pdf.pageCount}</span>
           </div>
           <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
             <span className="text-neutral-500 block">Extracted Qs</span>
-            <span className="text-lg font-semibold">{questions.length}</span>
+            <span className="text-lg font-semibold tabular-nums">{questions.length}</span>
           </div>
           <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
-            <span className="text-neutral-500 block">Parsed Options</span>
-            <span className="text-lg font-semibold">{summary?.parsedOptionsCount ?? 0}</span>
+            <span className="text-neutral-500 block">Verified</span>
+            <span className="text-lg font-semibold text-emerald-600 tabular-nums">{verifiedCount}</span>
+          </div>
+          <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
+            <span className="text-neutral-500 block">Pending Review</span>
+            <span className={`text-lg font-semibold tabular-nums ${reviewCount > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+              {reviewCount}
+            </span>
+          </div>
+          <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
+            <span className="text-neutral-500 block">Invalid / OCR</span>
+            <span className={`text-lg font-semibold tabular-nums ${invalidCount > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+              {invalidCount}
+            </span>
+          </div>
+          <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
+            <span className="text-neutral-500 block">Excluded</span>
+            <span className="text-lg font-semibold text-neutral-500 tabular-nums">{excludedCount}</span>
           </div>
           <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
             <span className="text-neutral-500 block">Missing Options</span>
-            <span className={`text-lg font-semibold ${(summary?.missingOptionsCount ?? 0) > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+            <span className={`text-lg font-semibold tabular-nums ${(summary?.missingOptionsCount ?? 0) > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
               {summary?.missingOptionsCount ?? 0}
             </span>
           </div>
-          <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
-            <span className="text-neutral-500 block">OCR / Diagrams</span>
-            <span className="text-lg font-semibold text-amber-600">
-              {(summary?.ocrRequiredCount ?? 0) + (summary?.missingDiagramsCount ?? 0)}
-            </span>
-          </div>
-          <div className="rounded-lg border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
-            <span className="text-neutral-500 block">Needs Review</span>
-            <span className={`text-lg font-semibold ${reviewCount + ocrCount > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
-              {reviewCount + ocrCount}
-            </span>
-          </div>
         </div>
+
+        {summary?.numberingWarnings && summary.numberingWarnings.length > 0 && (
+          <div className="rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+            <AlertTriangle className="inline h-4 w-4 mr-1.5" />
+            <strong>Numbering Validation:</strong> {summary.numberingWarnings.join(' · ')}
+          </div>
+        )}
 
         {summary?.duplicateWarnings && summary.duplicateWarnings.length > 0 && (
           <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-300">
@@ -586,9 +666,11 @@ export function AdminTestExtractionPage() {
                   className="rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 dark:border-neutral-800 dark:bg-neutral-900"
                 >
                   <option value="all">All Questions ({questions.length})</option>
-                  <option value="needs_review">Needs Review ({reviewCount})</option>
-                  <option value="ocr_required">Extraction Failed / OCR ({ocrCount})</option>
-                  <option value="verified">Verified ({questions.length - reviewCount - ocrCount})</option>
+                  <option value="review_queue">Review Queue ({queueCount})</option>
+                  <option value="needs_review">Pending Review ({reviewCount})</option>
+                  <option value="ocr_required">Invalid / OCR ({invalidCount})</option>
+                  <option value="verified">Verified ({verifiedCount})</option>
+                  <option value="excluded">Excluded ({excludedCount})</option>
                 </select>
                 <select
                   value={filterSection}
@@ -600,9 +682,32 @@ export function AdminTestExtractionPage() {
                     <option key={s} value={s}>{s}</option>
                   ))}
                 </select>
+                <label className="inline-flex items-center gap-1.5 rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 cursor-pointer dark:border-neutral-800 dark:bg-neutral-900">
+                  <input
+                    type="checkbox"
+                    checked={showCropPreviewAll}
+                    onChange={(e) => setShowCropPreviewAll(e.target.checked)}
+                  />
+                  <span>Show PDF Crop Preview</span>
+                </label>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedIds.size === filteredQuestions.length && filteredQuestions.length > 0) {
+                      setSelectedIds(new Set());
+                    } else {
+                      setSelectedIds(new Set(filteredQuestions.map((q) => q._id)));
+                    }
+                  }}
+                  className="rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 font-medium hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900"
+                >
+                  {selectedIds.size > 0 && selectedIds.size === filteredQuestions.length
+                    ? 'Deselect All'
+                    : `Select Filtered (${filteredQuestions.length})`}
+                </button>
                 <select
                   value={bulkSection}
                   onChange={(e) => setBulkSection(e.target.value)}
@@ -615,19 +720,36 @@ export function AdminTestExtractionPage() {
                 </select>
                 <button
                   onClick={handleBulkSectionOnly}
-                  disabled={!bulkSection.trim() || filteredQuestions.length === 0}
+                  disabled={!bulkSection.trim() || targetBulkIds.length === 0}
                   className="rounded-md border border-brand-300 bg-brand-50 px-3 py-1.5 font-medium text-brand-700 hover:bg-brand-100 disabled:opacity-50 dark:border-brand-800 dark:bg-brand-950/40 dark:text-brand-300"
                 >
-                  Apply Section ({filteredQuestions.length})
+                  Apply Section ({targetBulkIds.length})
                 </button>
                 <button
                   onClick={handleBulkVerify}
-                  disabled={filteredQuestions.length === 0}
+                  disabled={targetBulkIds.length === 0}
                   className="rounded-md border border-emerald-300 bg-emerald-50 px-3 py-1.5 font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
                 >
                   <CheckCircle2 className="inline h-3.5 w-3.5 mr-1" />
-                  Mark Filtered Verified
+                  {selectedIds.size > 0 ? `Verify Selected (${selectedIds.size})` : `Verify Validated (${filteredQuestions.length})`}
                 </button>
+                {selectedIds.size > 0 && (
+                  <>
+                    <button
+                      onClick={handleBulkReprocess}
+                      disabled={saving}
+                      className="rounded-md border border-neutral-300 bg-white px-3 py-1.5 font-medium hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900"
+                    >
+                      Reprocess Selected ({selectedIds.size})
+                    </button>
+                    <button
+                      onClick={handleBulkExclude}
+                      className="rounded-md border border-red-300 bg-red-50 px-3 py-1.5 font-medium text-red-700 hover:bg-red-100 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+                    >
+                      Exclude Selected ({selectedIds.size})
+                    </button>
+                  </>
+                )}
                 <button
                   onClick={handleAddBlankQuestion}
                   className="rounded-md bg-neutral-900 px-3 py-1.5 font-medium text-white hover:bg-neutral-800 dark:bg-brand-600"
@@ -649,13 +771,31 @@ export function AdminTestExtractionPage() {
                 const hindiCheck = detectCorruptedDevanagari(combinedText);
                 const missingOpts = (['A', 'B', 'C', 'D'] as AnswerOption[]).filter((k) => !q.options[k]).length;
                 const isHi = q.language === 'hi' || q.language === 'bilingual' || /[\u0900-\u097F]/.test(combinedText);
+                const hasCropPreview =
+                  showCropPreviewAll &&
+                  (Boolean(q.questionImage?.storedName) ||
+                    (Boolean(q.extraction?.sourceCrop) &&
+                      (isHi || q.extraction?.status !== 'verified')));
                 return (
                 <div
                   key={q._id}
-                  className="rounded-lg border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900"
+                  className={`rounded-lg border bg-white p-4 dark:bg-neutral-900 ${
+                    q.isExcluded
+                      ? 'border-neutral-200/60 opacity-60 dark:border-neutral-800/60'
+                      : selectedIds.has(q._id)
+                      ? 'border-brand-500 ring-1 ring-brand-500/30 dark:border-brand-500'
+                      : 'border-neutral-200 dark:border-neutral-800'
+                  }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(q._id)}
+                        onChange={() => toggleSelectId(q._id)}
+                        aria-label={`Select question ${q.questionNumber}`}
+                        className="rounded border-neutral-300 text-brand-600 focus:ring-brand-500"
+                      />
                       <span className="font-mono font-semibold text-brand-600">Q.{q.questionNumber}</span>
                       <select
                         value={q.section}
@@ -740,40 +880,69 @@ export function AdminTestExtractionPage() {
                     </div>
                   </div>
 
-                  <p
-                    lang={isHi ? 'hi' : undefined}
-                    className={`mt-2.5 text-sm text-neutral-900 dark:text-neutral-100 whitespace-pre-line ${
-                      isHi ? 'font-devanagari text-[15px] leading-[1.75]' : 'font-sans'
-                    }`}
-                  >
-                    {normalizeDevanagariText(q.questionText)}
-                  </p>
-
-                  {q.questionImage?.storedName && (
-                    <img
-                      src={`/api/admin/tests/${id}/questions/${q._id}/image`}
-                      alt={`Question ${q.questionNumber} diagram`}
-                      className="mt-2 max-h-48 rounded border border-neutral-200 dark:border-neutral-700"
-                    />
-                  )}
-
-                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                    {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => (
-                      <div
-                        key={opt}
+                  <div className={`mt-2.5 grid gap-4 ${hasCropPreview ? 'grid-cols-1 lg:grid-cols-12 items-start' : 'grid-cols-1'}`}>
+                    <div className={hasCropPreview ? 'lg:col-span-7 min-w-0' : 'min-w-0'}>
+                      <p
                         lang={isHi ? 'hi' : undefined}
-                        className={`rounded border px-3 py-1.5 ${
-                          isHi ? 'font-devanagari text-[13px]' : 'font-sans'
-                        } ${
-                          q.correctAnswer === opt
-                            ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/30'
-                            : 'border-neutral-200 bg-neutral-50/50 dark:border-neutral-800 dark:bg-neutral-950/50'
+                        className={`text-sm text-neutral-900 dark:text-neutral-100 whitespace-pre-line ${
+                          isHi ? 'font-devanagari text-[15px] leading-[1.75]' : 'font-sans'
                         }`}
                       >
-                        <span className="font-semibold mr-1.5">({opt})</span>
-                        {normalizeDevanagariText(q.options[opt]) || <span className="text-red-500 italic">Missing option</span>}
+                        {normalizeDevanagariText(q.questionText)}
+                      </p>
+
+                      <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => (
+                          <div
+                            key={opt}
+                            lang={isHi ? 'hi' : undefined}
+                            className={`rounded border px-3 py-1.5 ${
+                              isHi ? 'font-devanagari text-[13px]' : 'font-sans'
+                            } ${
+                              q.correctAnswer === opt
+                                ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/30'
+                                : 'border-neutral-200 bg-neutral-50/50 dark:border-neutral-800 dark:bg-neutral-950/50'
+                            }`}
+                          >
+                            <span className="font-semibold mr-1.5">({opt})</span>
+                            {normalizeDevanagariText(q.options[opt]) || <span className="text-red-500 italic">Missing option</span>}
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    </div>
+
+                    {hasCropPreview && (
+                      <div className="lg:col-span-5 rounded-md border border-neutral-200 bg-neutral-50 p-2.5 dark:border-neutral-800 dark:bg-neutral-950">
+                        <div className="mb-1.5 flex items-center justify-between text-[11px] text-neutral-500">
+                          <span className="font-medium">
+                            Original PDF Crop (Page {q.extraction?.sourceCrop?.page ?? q.extraction?.sourcePage ?? 1})
+                          </span>
+                          {q.extraction?.sourceCrop && !q.questionImage?.storedName && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditing(q);
+                                setShowPdfCropper(true);
+                              }}
+                              className="text-brand-600 hover:underline font-medium"
+                            >
+                              Adjust Crop
+                            </button>
+                          )}
+                        </div>
+                        <PdfQuestionCrop
+                          imageUrl={
+                            q.questionImage?.storedName
+                              ? `/api/admin/tests/${id}/questions/${q._id}/image`
+                              : undefined
+                          }
+                          pdfUrl={id ? `/api/admin/tests/${id}/pdf` : undefined}
+                          sourceCrop={q.extraction?.sourceCrop}
+                          alt={`Original PDF crop for Question ${q.questionNumber}`}
+                          maxHeightClass="max-h-64"
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
                 );
@@ -1070,8 +1239,9 @@ export function AdminTestExtractionPage() {
               <PdfPageCropper
                 testId={id}
                 questionId={editing._id}
-                initialPage={editing.extraction?.sourcePage || 1}
+                initialPage={editing.extraction?.sourceCrop?.page || editing.extraction?.sourcePage || 1}
                 totalPages={test.pdf.pageCount}
+                initialCrop={editing.extraction?.sourceCrop}
                 onOcrText={(ocrText) =>
                   setEditing((prev) =>
                     prev

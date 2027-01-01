@@ -40,6 +40,14 @@ export interface IQuestion extends Document {
     status: ExtractionStatus;
     flags: string[];
     sourcePage: number;
+    sourceCrop?: {
+      page: number;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      confidence: number;
+    };
   };
   createdAt: Date;
   updatedAt: Date;
@@ -93,7 +101,15 @@ const questionSchema = new Schema<IQuestion>(
         default: 'verified'
       },
       flags: { type: [String], default: [] },
-      sourcePage: { type: Number, default: 1 }
+      sourcePage: { type: Number, default: 1 },
+      sourceCrop: {
+        page: { type: Number },
+        x: { type: Number },
+        y: { type: Number },
+        width: { type: Number },
+        height: { type: Number },
+        confidence: { type: Number }
+      }
     }
   },
   { timestamps: true }

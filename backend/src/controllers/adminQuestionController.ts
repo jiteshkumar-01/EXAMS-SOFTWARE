@@ -33,13 +33,21 @@ export async function recalculateTestFromQuestions(testId: string) {
   let ocrRequiredCount = 0;
   let missingDiagramsCount = 0;
   let unverifiedCount = 0;
+  let verifiedCount = 0;
+  let needsReviewCount = 0;
+  let flaggedCount = 0;
+  let excludedCount = 0;
+  const seenNumbers = new Set<number>();
 
   for (const q of questions) {
-    if (!q.isExcluded) {
+    if (q.isExcluded) {
+      excludedCount++;
+    } else {
       activeQuestions++;
       sectionMap.set(q.section, (sectionMap.get(q.section) || 0) + 1);
       totalMarks += q.marks;
     }
+    seenNumbers.add(q.questionNumber);
     const filled = (['A', 'B', 'C', 'D'] as AnswerOption[]).filter((k) => Boolean(q.options[k])).length;
     parsedOptionsCount += filled;
     if (filled < 4) missingOptionsCount++;
@@ -55,7 +63,21 @@ export async function recalculateTestFromQuestions(testId: string) {
     if (q.extraction.flags.includes('IMAGE_DETECTED_ON_PAGE') && !q.questionImage?.storedName) {
       missingDiagramsCount++;
     }
-    if (q.extraction.status !== 'verified') unverifiedCount++;
+    if (q.extraction.status === 'verified') {
+      verifiedCount++;
+    } else {
+      unverifiedCount++;
+      if (q.extraction.status === 'needs_review') needsReviewCount++;
+      else flaggedCount++;
+    }
+  }
+
+  const missingQuestionNumbers: number[] = [];
+  if (questions.length >= 3) {
+    const maxQ = Math.min(Math.max(...questions.map((q) => q.questionNumber)), 300);
+    for (let n = 1; n <= maxQ; n++) {
+      if (!seenNumbers.has(n)) missingQuestionNumbers.push(n);
+    }
   }
 
   test.examConfig.totalQuestions = activeQuestions;
@@ -71,6 +93,11 @@ export async function recalculateTestFromQuestions(testId: string) {
   test.extractionSummary.missingAnswersCount = missingAnswersCount;
   test.extractionSummary.ocrRequiredCount = ocrRequiredCount;
   test.extractionSummary.missingDiagramsCount = missingDiagramsCount;
+  test.extractionSummary.missingQuestionNumbers = missingQuestionNumbers;
+  test.extractionSummary.verifiedCount = verifiedCount;
+  test.extractionSummary.needsReviewCount = needsReviewCount;
+  test.extractionSummary.flaggedCount = flaggedCount;
+  test.extractionSummary.excludedCount = excludedCount;
   test.extractionSummary.verifiedByAdmin = questions.length > 0 && unverifiedCount === 0;
   test.extractionSummary.answerKeyVerified = activeQuestions > 0 && missingAnswersCount === 0;
 
@@ -221,11 +248,31 @@ export async function updateQuestion(req: AuthenticatedRequest, res: Response): 
   }
   if (body.isBonus !== undefined) q.isBonus = Boolean(body.isBonus);
   if (body.isExcluded !== undefined) q.isExcluded = Boolean(body.isExcluded);
-  if (body.explanation !== undefined) q.explanation = String(body.explanation);
+  if (body.explanation !== undefined) {
+    const cleanExp = normalizeDevanagariText(String(body.explanation));
+    const check = validateQuestionUnicode(cleanExp);
+    if (!check.valid) {
+      throw new AppError(check.reason || 'Invalid Unicode text in explanation.', 400, 'INVALID_UNICODE_TEXT');
+    }
+    q.explanation = cleanExp;
+  }
   if (body.marks !== undefined) q.marks = Number(body.marks);
   if (body.negativeMarks !== undefined) q.negativeMarks = Number(body.negativeMarks);
   if (body.language !== undefined) q.language = body.language;
   if (body.displayOrder !== undefined) q.displayOrder = Number(body.displayOrder);
+  if (body.sourceCrop && typeof body.sourceCrop === 'object') {
+    q.extraction.sourceCrop = {
+      page: Number(body.sourceCrop.page) || q.extraction.sourcePage || 1,
+      x: Number(body.sourceCrop.x) || 0,
+      y: Number(body.sourceCrop.y) || 0,
+      width: Number(body.sourceCrop.width) || 1,
+      height: Number(body.sourceCrop.height) || 0.25,
+      confidence: Number(body.sourceCrop.confidence) || 1
+    };
+    if (q.extraction.sourceCrop.page) {
+      q.extraction.sourcePage = q.extraction.sourceCrop.page;
+    }
+  }
 
   if (body.status && ['verified', 'needs_review', 'flagged', 'ocr_required'].includes(body.status)) {
     if (body.status === 'verified' && !q.isExcluded) {
@@ -349,12 +396,14 @@ export async function deleteQuestion(req: AuthenticatedRequest, res: Response): 
 }
 
 export async function bulkUpdateQuestions(req: AuthenticatedRequest, res: Response): Promise<void> {
-  const { questionIds, section, marks, negativeMarks, markVerified } = req.body as {
+  const { questionIds, section, marks, negativeMarks, markVerified, isExcluded, reprocess } = req.body as {
     questionIds?: string[];
     section?: string;
     marks?: number;
     negativeMarks?: number;
     markVerified?: boolean;
+    isExcluded?: boolean;
+    reprocess?: boolean;
   };
 
   const filter: Record<string, unknown> = { testId: req.params.id };
@@ -362,10 +411,46 @@ export async function bulkUpdateQuestions(req: AuthenticatedRequest, res: Respon
     filter._id = { $in: questionIds };
   }
 
+  if (reprocess) {
+    const test = await Test.findById(req.params.id);
+    if (!test) throw new AppError('Mock test not found', 404, 'NOT_FOUND');
+    const buffer = await readStoredPdfBuffer(test.pdf);
+    if (!buffer) throw new AppError('Original PDF file is missing from storage.', 404, 'PDF_NOT_FOUND');
+    const extraction = await extractQuestionsFromPdfBuffer(buffer);
+    const candidates = await Question.find(filter).lean();
+    const bulkOps: Array<Record<string, unknown>> = [];
+    for (const c of candidates) {
+      const match = extraction.questions.find((eq) => eq.questionNumber === c.questionNumber);
+      if (!match) continue;
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: c._id },
+          update: {
+            $set: {
+              section: match.section,
+              questionText: match.questionText,
+              options: match.options,
+              language: match.language,
+              'extraction.confidence': match.extraction.confidence,
+              'extraction.status': match.extraction.status,
+              'extraction.flags': match.extraction.flags,
+              'extraction.sourcePage': match.extraction.sourcePage,
+              'extraction.sourceCrop': match.extraction.sourceCrop
+            }
+          }
+        }
+      });
+    }
+    if (bulkOps.length > 0) {
+      await Question.bulkWrite(bulkOps as Parameters<typeof Question.bulkWrite>[0]);
+    }
+  }
+
   const update: Record<string, unknown> = {};
   if (section !== undefined && section.trim()) update.section = section.trim();
   if (marks !== undefined) update.marks = Number(marks);
   if (negativeMarks !== undefined) update.negativeMarks = Number(negativeMarks);
+  if (isExcluded !== undefined) update.isExcluded = Boolean(isExcluded);
 
   if (Object.keys(update).length > 0) {
     await Question.updateMany(filter, { $set: update });
@@ -380,8 +465,9 @@ export async function bulkUpdateQuestions(req: AuthenticatedRequest, res: Respon
         validIds.push(c._id);
         continue;
       }
+      if (!c.questionText || c.questionText.trim().length < 3) continue;
       const filledCount = (['A', 'B', 'C', 'D'] as AnswerOption[]).filter((k) =>
-        Boolean(c.options?.[k])
+        Boolean(c.options?.[k]?.trim())
       ).length;
       if (filledCount < 4) continue;
       const combinedText = [
@@ -633,7 +719,8 @@ export async function reprocessTestPdf(req: AuthenticatedRequest, res: Response)
               'extraction.confidence': cand.extraction.confidence,
               'extraction.status': cand.extraction.status,
               'extraction.flags': cand.extraction.flags,
-              'extraction.sourcePage': cand.extraction.sourcePage
+              'extraction.sourcePage': cand.extraction.sourcePage,
+              'extraction.sourceCrop': cand.extraction.sourceCrop
             }
           }
         }
@@ -710,6 +797,7 @@ export async function reextractSingleQuestion(req: AuthenticatedRequest, res: Re
   q.extraction.status = match.extraction.status;
   q.extraction.flags = match.extraction.flags;
   q.extraction.sourcePage = match.extraction.sourcePage;
+  q.extraction.sourceCrop = match.extraction.sourceCrop;
   await q.save();
 
   const updatedTest = await recalculateTestFromQuestions(test._id.toString());

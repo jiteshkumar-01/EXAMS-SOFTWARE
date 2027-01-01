@@ -3,6 +3,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import { ChevronLeft, ChevronRight, ImagePlus, ScanText } from 'lucide-react';
 import { api, ApiError } from '../../services/api';
 import { useToast } from '../../contexts/ToastContext';
+import { SourceCropBox } from '../../types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -14,6 +15,7 @@ interface PdfPageCropperProps {
   questionId: string;
   initialPage: number;
   totalPages: number;
+  initialCrop?: SourceCropBox | null;
   onOcrText: (text: string) => void;
   onDiagramAttached: () => void;
 }
@@ -30,6 +32,7 @@ export function PdfPageCropper({
   questionId,
   initialPage,
   totalPages,
+  initialCrop,
   onOcrText,
   onDiagramAttached
 }: PdfPageCropperProps) {
@@ -74,6 +77,14 @@ export function PdfPageCropper({
         canvas.width = viewport.width;
         canvas.height = viewport.height;
         await pdfPage.render({ canvasContext: ctx, viewport }).promise;
+        if (!cancelled && initialCrop && (initialCrop.page || 1) === targetPage) {
+          setCrop({
+            startX: initialCrop.x * viewport.width,
+            startY: initialCrop.y * viewport.height,
+            endX: (initialCrop.x + initialCrop.width) * viewport.width,
+            endY: (initialCrop.y + initialCrop.height) * viewport.height
+          });
+        }
       } catch {
         // Ignore render errors if modal closed
       } finally {

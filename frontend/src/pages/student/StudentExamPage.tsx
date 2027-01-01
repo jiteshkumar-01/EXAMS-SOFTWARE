@@ -20,6 +20,7 @@ import {
   X
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
+import { PdfQuestionCrop } from '../../components/ui/PdfQuestionCrop';
 import { useToast } from '../../contexts/ToastContext';
 import { api, ApiError } from '../../services/api';
 import { AnswerOption, AttemptResponse, MockTest, Question, TestAttempt } from '../../types';
@@ -702,66 +703,96 @@ export function StudentExamPage() {
               </div>
 
               <div className="p-4 sm:p-6 space-y-5">
-                <div
-                  lang={currentQuestion.language === 'hi' ? 'hi' : undefined}
-                  className={`text-sm sm:text-base leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words ${
+                {(() => {
+                  const isHindiQuestion =
                     currentQuestion.language === 'hi' ||
                     currentQuestion.language === 'bilingual' ||
-                    /[\u0900-\u097F]/.test(currentQuestion.questionText)
-                      ? 'font-devanagari text-[15px] sm:text-[17px] leading-[1.8]'
-                      : 'font-sans'
-                  }`}
-                >
-                  {normalizeDevanagariText(currentQuestion.questionText)}
-                </div>
+                    /[\u0900-\u097F]/.test(currentQuestion.questionText);
+                  const showSideBySideCrop =
+                    Boolean(currentQuestion.hasImage) ||
+                    (isHindiQuestion && Boolean(currentQuestion.sourceCrop));
 
-                {currentQuestion.hasImage && (
-                  <div className="rounded-md border border-neutral-200 bg-neutral-50 p-3 inline-block max-w-full dark:border-neutral-800 dark:bg-neutral-950">
-                    <img
-                      src={`/api/student/attempts/${attemptId}/question-image/${currentQuestion._id}`}
-                      alt={`Diagram for Question ${currentQuestion.questionNumber}`}
-                      className="max-h-72 max-w-full object-contain"
-                    />
-                  </div>
-                )}
-
-                <div className="space-y-2.5 max-w-2xl">
-                  {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => {
-                    const isSelected = selectedOption === opt;
-                    const isHi =
-                      currentQuestion.language === 'hi' || currentQuestion.language === 'bilingual';
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setSelectedOption(opt)}
-                        className={`w-full min-h-[48px] flex items-start gap-3 rounded-lg border p-3.5 text-left text-sm transition-colors ${
-                          isSelected
-                            ? 'border-brand-600 bg-brand-50/70 text-neutral-900 dark:border-brand-500 dark:bg-brand-950/40 dark:text-neutral-100'
-                            : 'border-neutral-200 bg-white hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:bg-neutral-800/60'
-                        }`}
-                      >
-                        <span
-                          className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${
-                            isSelected
-                              ? 'border-brand-600 bg-brand-600 text-white'
-                              : 'border-neutral-300 text-neutral-600 dark:border-neutral-600 dark:text-neutral-400'
-                          }`}
-                        >
-                          {opt}
-                        </span>
-                        <span
+                  return (
+                    <div
+                      className={
+                        showSideBySideCrop
+                          ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start'
+                          : 'space-y-5'
+                      }
+                    >
+                      <div className={showSideBySideCrop ? 'lg:col-span-7 space-y-4 min-w-0' : 'space-y-4 min-w-0'}>
+                        <div
                           lang={currentQuestion.language === 'hi' ? 'hi' : undefined}
-                          className={`flex-1 leading-relaxed break-words ${
-                            isHi ? 'font-devanagari' : 'font-sans'
+                          className={`text-sm sm:text-base leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words ${
+                            isHindiQuestion
+                              ? 'font-devanagari text-[15px] sm:text-[17px] leading-[1.8]'
+                              : 'font-sans'
                           }`}
                         >
-                          {normalizeDevanagariText(currentQuestion.options[opt])}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                          {normalizeDevanagariText(currentQuestion.questionText)}
+                        </div>
+
+                        <div className="space-y-2.5 max-w-2xl">
+                          {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => {
+                            const isSelected = selectedOption === opt;
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => setSelectedOption(opt)}
+                                className={`w-full min-h-[48px] flex items-start gap-3 rounded-lg border p-3.5 text-left text-sm transition-colors ${
+                                  isSelected
+                                    ? 'border-brand-600 bg-brand-50/70 text-neutral-900 dark:border-brand-500 dark:bg-brand-950/40 dark:text-neutral-100'
+                                    : 'border-neutral-200 bg-white hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:bg-neutral-800/60'
+                                }`}
+                              >
+                                <span
+                                  className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${
+                                    isSelected
+                                      ? 'border-brand-600 bg-brand-600 text-white'
+                                      : 'border-neutral-300 text-neutral-600 dark:border-neutral-600 dark:text-neutral-400'
+                                  }`}
+                                >
+                                  {opt}
+                                </span>
+                                <span
+                                  lang={currentQuestion.language === 'hi' ? 'hi' : undefined}
+                                  className={`flex-1 leading-relaxed break-words ${
+                                    isHindiQuestion ? 'font-devanagari' : 'font-sans'
+                                  }`}
+                                >
+                                  {normalizeDevanagariText(currentQuestion.options[opt])}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {showSideBySideCrop && (
+                        <div className="lg:col-span-5 rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-950">
+                          <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                            <span>Original Question Image (PDF Reference)</span>
+                            {currentQuestion.sourceCrop?.page && (
+                              <span className="font-mono">Page {currentQuestion.sourceCrop.page}</span>
+                            )}
+                          </div>
+                          <PdfQuestionCrop
+                            imageUrl={
+                              currentQuestion.hasImage
+                                ? `/api/student/attempts/${attemptId}/question-image/${currentQuestion._id}`
+                                : undefined
+                            }
+                            pdfUrl={attemptId ? `/api/student/attempts/${attemptId}/pdf` : undefined}
+                            sourceCrop={currentQuestion.sourceCrop}
+                            alt={`Original PDF view for Question ${currentQuestion.questionNumber}`}
+                            maxHeightClass="max-h-96"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Section Completion Navigation Banner */}
                 {isLastInSection && sections.length > 1 && (

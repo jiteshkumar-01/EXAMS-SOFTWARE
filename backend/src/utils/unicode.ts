@@ -82,7 +82,7 @@ export function normalizeDevanagariText(text?: string | null): string {
 }
 
 const KRUTIDEV_WORDS_REGEX =
-  /\b(?:iz'u|fuEu|Hkkjr|vkSj|gSa|fdlh|dks|ugha|vkfn|dkj\.k|mÙkj|izdkj|fuEufyf\[kr|lgh|xYr|okD;|'kCn|dk;Z|le;|fo"k;|i;kZ;okph|foykse|eqgkojk)\b/;
+  /\b(?:iz'u|fuEu|Hkkjr|vkSj|gSa|fdlh|dks|ugha|vkfn|dkj\.k|mÙkj|izdkj|fuEufyf\[kr|lgh|xYr|okD;|'kCn|dk;Z|le;|fo"k;|i;kZ;okph|foykse|eqgkojk)\b/g;
 
 export function detectCorruptedDevanagari(text: string): { corrupted: boolean; reasons: string[] } {
   const reasons: string[] = [];
@@ -98,27 +98,22 @@ export function detectCorruptedDevanagari(text: string): { corrupted: boolean; r
     reasons.push('UTF8_MOJIBAKE');
   }
 
-  // Isolated Devanagari combining matra, virama, or anusvara/visarga after whitespace or at start
-  if (/(?:^|\s)[\u093E-\u094F\u0901-\u0903\u0951-\u0957\u0962-\u0963]/.test(normalized)) {
+  // Isolated Devanagari combining matra, virama, or anusvara/visarga after whitespace or at start (excluding fill-in-the-blank underscores)
+  if (/(?:^|[ \t\r\n])[\u093E-\u094F\u0901-\u0903\u0951-\u0957\u0962-\u0963]/.test(normalized)) {
     reasons.push('MISPLACED_DEVANAGARI_MATRA');
   }
 
-  // Invalid Devanagari combining sequences (double virama, virama + vowel matra, or consecutive vowel matras)
-  if (/\u094D\u094D|\u094D[\u093E-\u094C]|[\u093E-\u094C][\u093E-\u094C]/.test(normalized)) {
+  // Invalid Devanagari combining sequences (double virama, virama + vowel matra, or consecutive dependent vowel matras)
+  if (/\u094D\u094D|\u094D[\u093E-\u094C]|[\u093E-\u0944\u0946-\u094C][\u093E-\u0944\u0946-\u094C]/.test(normalized)) {
     reasons.push('BROKEN_DEVANAGARI_MATRA_SEQUENCE');
   }
 
-  // Legacy non-Unicode Hindi font (KrutiDev / Chanakya) heuristics
+  // Legacy non-Unicode Hindi font (KrutiDev / Chanakya) heuristics:
+  // Only flag when there is zero valid Devanagari AND multiple unmistakable KrutiDev tokens appear.
   const devanagariCount = (normalized.match(/[\u0900-\u097F]/g) || []).length;
-  const legacyArtifacts = (normalized.match(/[~^`{}\[\]|\\]/g) || []).length;
-  if (devanagariCount === 0 && legacyArtifacts >= 4) {
-    reasons.push('LEGACY_FONT_ENCODING');
-  } else if (devanagariCount === 0 && KRUTIDEV_WORDS_REGEX.test(normalized)) {
-    reasons.push('LEGACY_FONT_ENCODING');
-  } else if (devanagariCount === 0) {
-    // Detect multiple KrutiDev-like tokens containing ';' or mixed internal punctuation inside words
-    const krutiTokens = normalized.match(/[a-zA-Z]{1,6}[;'][a-zA-Z]{1,6}/g) || [];
-    if (krutiTokens.length >= 3) {
+  if (devanagariCount === 0) {
+    const krutiMatches = normalized.match(KRUTIDEV_WORDS_REGEX) || [];
+    if (krutiMatches.length >= 2) {
       reasons.push('LEGACY_FONT_ENCODING');
     }
   }
@@ -135,13 +130,17 @@ export function validateQuestionUnicode(text: string): { valid: boolean; reason?
         'Text contains private-use legacy font glyphs (e.g. KrutiDev/Chanakya). Please paste valid UTF-8 Unicode Hindi text.'
     };
   }
-  const { corrupted, reasons } = detectCorruptedDevanagari(text);
-  if (corrupted && reasons.includes('LEGACY_FONT_ENCODING')) {
-    return {
-      valid: false,
-      reason:
-        'Text appears to use legacy non-Unicode Hindi font encoding. Please convert to standard UTF-8 Devanagari Unicode.'
-    };
+  const normalized = text.normalize('NFC');
+  const devanagariCount = (normalized.match(/[\u0900-\u097F]/g) || []).length;
+  if (devanagariCount === 0) {
+    const krutiMatches = normalized.match(KRUTIDEV_WORDS_REGEX) || [];
+    if (krutiMatches.length >= 2) {
+      return {
+        valid: false,
+        reason:
+          'Text appears to use legacy non-Unicode Hindi font encoding (KrutiDev/Chanakya). Please convert to standard UTF-8 Devanagari Unicode.'
+      };
+    }
   }
   return { valid: true };
 }
