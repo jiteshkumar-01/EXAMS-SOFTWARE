@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
-import { changePassword, getMe, login, logout, register } from '../controllers/authController.js';
+import { changePassword, getMe, login, logout, refreshSession, register } from '../controllers/authController.js';
 import { authenticate } from '../middleware/auth.js';
 import { asyncHandler } from '../utils/errors.js';
 
@@ -19,6 +19,7 @@ const authLimiter = rateLimit({
 
 router.post('/register', authLimiter, asyncHandler(register));
 router.post('/login', authLimiter, asyncHandler(login));
+router.post('/refresh', asyncHandler(refreshSession));
 router.post('/logout', authenticate, asyncHandler(logout));
 router.get('/me', authenticate, asyncHandler(getMe));
 router.post('/change-password', authenticate, asyncHandler(changePassword));

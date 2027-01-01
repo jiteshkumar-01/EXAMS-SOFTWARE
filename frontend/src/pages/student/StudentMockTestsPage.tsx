@@ -17,7 +17,7 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { DEFAULT_PAGE_SIZE, Pagination } from '../../components/ui/Pagination';
 import { CardSkeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../contexts/ToastContext';
-import { api, ApiError } from '../../services/api';
+import { api, ApiError, verifyAndRefreshSession } from '../../services/api';
 import { MockTest, TestAttempt } from '../../types';
 import { formatCountdown, formatDate } from '../../utils/format';
 
@@ -93,7 +93,13 @@ export function StudentMockTestsPage() {
   const lockedCount = tests.filter((t) => t.performanceLock?.locked).length;
   const availableCount = tests.filter((t) => t.isAvailableNow && !t.performanceLock?.locked).length;
 
-  const handleStartOrResume = (test: MockTest) => {
+  const handleStartOrResume = async (test: MockTest) => {
+    const ok = await verifyAndRefreshSession();
+    if (!ok) {
+      toast('error', 'Session Expired', 'Please sign in again before starting your mock test.');
+      navigate(`/login?redirect=${encodeURIComponent(`/student/tests/${test._id}/instructions`)}`);
+      return;
+    }
     navigate(`/student/tests/${test._id}/instructions`);
   };
 
@@ -203,7 +209,7 @@ export function StudentMockTestsPage() {
           />
         ) : (
           <>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
               {paginatedTests.map((test) => {
                 const maxAttempts = test.maxAttempts || 1;
                 const attemptsUsed = test.attemptsUsed ?? 0;
@@ -219,61 +225,79 @@ export function StudentMockTestsPage() {
                 return (
                   <div
                     key={test._id}
-                    className={`flex flex-col rounded-lg border bg-white p-4 shadow-sm transition-colors dark:bg-neutral-900 min-w-0 ${
+                    className={`flex h-full flex-col rounded-lg border bg-white p-3.5 shadow-sm transition-colors dark:bg-neutral-900 min-w-0 ${
                       isPerfLocked
                         ? 'border-amber-300/80 dark:border-amber-800/70'
                         : 'border-neutral-200 dark:border-neutral-800 hover:border-neutral-300 dark:hover:border-neutral-700'
                     }`}
                   >
-                    {/* Header: Category + Title on left, AI indicator & Status in upper-right */}
-                    <div className="flex items-start justify-between gap-3 min-w-0">
-                      <div className="min-w-0 flex-1">
-                        <span className="inline-block max-w-full truncate rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-                          {test.subject}
-                        </span>
-                        <h3 className="mt-1.5 line-clamp-2 text-sm font-semibold leading-snug text-neutral-900 dark:text-neutral-100 break-words">
-                          {test.title}
-                        </h3>
-                      </div>
+                    {/* Top Row: Category on left, Status + AI badge neatly aligned in upper-right */}
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="max-w-[50%] truncate rounded bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+                        {test.subject}
+                      </span>
 
-                      <div className="shrink-0 flex flex-col items-end gap-1">
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {isPerfLocked ? (
+                          <Badge variant="amber" className="px-2 py-0.5 text-[11px] font-semibold">
+                            <Lock className="h-2.5 w-2.5" />
+                            Locked
+                          </Badge>
+                        ) : isLocked ? (
+                          <Badge variant="red" className="px-2 py-0.5 text-[11px] font-semibold">
+                            <Lock className="h-2.5 w-2.5" />
+                            Violation Locked
+                          </Badge>
+                        ) : isInProgress ? (
+                          <Badge variant="orange" className="px-2 py-0.5 text-[11px] font-semibold">
+                            <span className="h-1.5 w-1.5 rounded-full bg-brand-500 animate-pulse" />
+                            In Progress
+                          </Badge>
+                        ) : exhausted ? (
+                          <Badge variant="neutral" className="px-2 py-0.5 text-[11px] font-semibold">
+                            Limit Reached
+                          </Badge>
+                        ) : test.isUpcoming ? (
+                          <Badge variant="amber" className="px-2 py-0.5 text-[11px] font-semibold">
+                            Upcoming
+                          </Badge>
+                        ) : test.isExpired ? (
+                          <Badge variant="neutral" className="px-2 py-0.5 text-[11px] font-semibold">
+                            Expired
+                          </Badge>
+                        ) : (
+                          <Badge variant={statusToVariant(test.status)} className="px-2 py-0.5 text-[11px] font-semibold">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                            Available
+                          </Badge>
+                        )}
                         <span
                           title="AI-Extracted & Validated Paper"
-                          className="inline-flex items-center gap-1 rounded border border-brand-500/30 bg-brand-500/10 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-brand-600 dark:text-brand-400"
+                          className="inline-flex items-center gap-0.5 rounded border border-brand-500/35 bg-brand-500/10 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-brand-600 dark:text-brand-400"
                         >
                           <Sparkles className="h-2.5 w-2.5" />
                           AI
                         </span>
-                        {isPerfLocked ? (
-                          <Badge variant="amber">Locked</Badge>
-                        ) : isLocked ? (
-                          <Badge variant="red">Violation Locked</Badge>
-                        ) : isInProgress ? (
-                          <Badge variant="orange">In Progress</Badge>
-                        ) : exhausted ? (
-                          <Badge variant="neutral">Limit Reached</Badge>
-                        ) : test.isUpcoming ? (
-                          <Badge variant="amber">Upcoming</Badge>
-                        ) : test.isExpired ? (
-                          <Badge variant="neutral">Expired</Badge>
-                        ) : (
-                          <Badge variant={statusToVariant(test.status)}>Available</Badge>
-                        )}
                       </div>
                     </div>
 
+                    {/* Test Title */}
+                    <h3 className="mt-2 line-clamp-2 text-sm font-semibold leading-snug text-neutral-900 dark:text-neutral-100 break-words">
+                      {test.title}
+                    </h3>
+
                     {/* Compact Info Row: PDF Pages, Duration, Availability Date */}
-                    <div className="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 border-t border-neutral-100 pt-2.5 text-[11px] text-neutral-500 dark:border-neutral-800/80 dark:text-neutral-400">
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-neutral-100 pt-2 text-[11px] text-neutral-500 dark:border-neutral-800/80 dark:text-neutral-400">
                       <span className="inline-flex items-center gap-1">
-                        <FileText className="h-3.5 w-3.5 text-neutral-400" />
+                        <FileText className="h-3 w-3 text-neutral-400" />
                         {test.pdf.pageCount} pages
                       </span>
                       <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5 text-neutral-400" />
+                        <Clock className="h-3 w-3 text-neutral-400" />
                         {test.durationMinutes} min
                       </span>
                       <span className="inline-flex items-center gap-1 truncate">
-                        <Calendar className="h-3.5 w-3.5 text-neutral-400 shrink-0" />
+                        <Calendar className="h-3 w-3 text-neutral-400 shrink-0" />
                         <span className="truncate">
                           {test.availableFrom ? formatDate(test.availableFrom) : 'Anytime'}
                         </span>
@@ -281,7 +305,7 @@ export function StudentMockTestsPage() {
                     </div>
 
                     {/* Compact Horizontal Attempt Statistics */}
-                    <div className="mt-2.5 grid grid-cols-3 divide-x divide-neutral-200 rounded-md border border-neutral-200/80 bg-neutral-50/70 py-1.5 text-center text-[11px] dark:divide-neutral-800 dark:border-neutral-800 dark:bg-neutral-950/70">
+                    <div className="mt-2 grid grid-cols-3 divide-x divide-neutral-200 rounded-md border border-neutral-200/80 bg-neutral-50/70 py-1.5 text-center text-[11px] dark:divide-neutral-800 dark:border-neutral-800 dark:bg-neutral-950/70">
                       <div>
                         <span className="block text-[10px] text-neutral-500">Max Attempts</span>
                         <span className="font-mono font-semibold text-neutral-900 dark:text-neutral-100">
@@ -308,33 +332,44 @@ export function StudentMockTestsPage() {
                       </div>
                     </div>
 
-                    {/* Compact Score Summary & Action */}
-                    <div className="mt-3 space-y-2">
-                      {isPerfLocked && perfLock ? (
-                        <>
-                          <div className="flex items-center justify-between rounded-md border border-amber-300/70 bg-amber-50/80 px-2.5 py-1.5 text-xs dark:border-amber-800/70 dark:bg-amber-950/40">
-                            <span className="text-neutral-700 dark:text-neutral-300">
-                              Score:{' '}
-                              <strong className="font-mono text-neutral-900 dark:text-neutral-100">
-                                {perfLock.bestScore}/{perfLock.maxScore}
-                              </strong>
+                    {/* Compact Locked Summary (when locked) */}
+                    {isPerfLocked && perfLock && (
+                      <div className="mt-2 rounded-md border border-amber-300/70 bg-amber-50/80 px-2.5 py-1.5 text-[11px] dark:border-amber-800/70 dark:bg-amber-950/35">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-neutral-700 dark:text-neutral-300">
+                            Score:{' '}
+                            <strong className="font-mono text-neutral-900 dark:text-neutral-100">
+                              {perfLock.bestScore}/{perfLock.maxScore}
+                            </strong>
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-neutral-500 dark:text-neutral-400 font-mono">
+                              {perfLock.attemptsUsed} {perfLock.attemptsUsed === 1 ? 'try' : 'tries'}
                             </span>
-                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono font-semibold text-amber-800 dark:text-amber-300">
                               {perfLock.percentage}%
                             </span>
                           </div>
-                          <p className="flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-400">
-                            <Lock className="h-3 w-3 shrink-0" />
-                            <span className="truncate">Locked: Score above 60% policy</span>
-                          </p>
-                          <button
-                            type="button"
-                            disabled
-                            className="w-full cursor-not-allowed rounded-md border border-amber-300/60 bg-amber-100/70 py-2 text-xs font-semibold text-amber-900 opacity-75 dark:border-amber-800/60 dark:bg-amber-900/30 dark:text-amber-200"
-                          >
-                            Attempt Disabled
-                          </button>
-                        </>
+                        </div>
+                        <p className="mt-1 flex items-center gap-1 text-[10px] text-amber-700 dark:text-amber-400 truncate">
+                          <Lock className="h-2.5 w-2.5 shrink-0" />
+                          <span className="truncate">
+                            {perfLock.lockReason || 'Locked: Score above 60% exam policy'}
+                          </span>
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Bottom-Aligned Action Button */}
+                    <div className="mt-auto pt-2.5">
+                      {isPerfLocked ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="w-full cursor-not-allowed rounded-md border border-amber-300/60 bg-amber-100/70 py-2 text-xs font-semibold text-amber-900 opacity-75 dark:border-amber-800/60 dark:bg-amber-900/30 dark:text-amber-200"
+                        >
+                          Attempt Disabled
+                        </button>
                       ) : isLocked ? (
                         <button
                           type="button"

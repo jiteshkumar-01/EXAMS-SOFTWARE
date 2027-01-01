@@ -7,6 +7,8 @@ export interface ISession extends Document {
   userAgent?: string;
   ipAddress?: string;
   expiresAt: Date;
+  refreshTokenHash?: string;
+  refreshExpiresAt?: Date;
   revokedAt?: Date;
   createdAt: Date;
 }
@@ -19,6 +21,8 @@ const sessionSchema = new Schema<ISession>(
     userAgent: { type: String },
     ipAddress: { type: String },
     expiresAt: { type: Date, required: true },
+    refreshTokenHash: { type: String, index: true },
+    refreshExpiresAt: { type: Date },
     revokedAt: { type: Date }
   },
   { timestamps: { createdAt: true, updatedAt: false } }

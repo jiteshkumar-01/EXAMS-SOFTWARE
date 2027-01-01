@@ -846,6 +846,41 @@ export async function submitAttempt(req: AuthenticatedRequest, res: Response): P
     );
   }
 
+  // Safety net: merge any final unsaved responses sent in the submit payload
+  if (Array.isArray(req.body?.responses) && req.body.responses.length > 0) {
+    const respMap = new Map(
+      (attempt.responses || []).map((r) => [r.questionId.toString(), r])
+    );
+    for (const incoming of req.body.responses as Array<{
+      questionId?: string;
+      selectedOption?: AnswerOption | null;
+      markedForReview?: boolean;
+      visited?: boolean;
+    }>) {
+      if (!incoming?.questionId) continue;
+      const opt =
+        incoming.selectedOption && ['A', 'B', 'C', 'D'].includes(incoming.selectedOption)
+          ? incoming.selectedOption
+          : null;
+      const existing = respMap.get(incoming.questionId);
+      if (existing) {
+        existing.selectedOption = opt;
+        existing.markedForReview = Boolean(incoming.markedForReview);
+        existing.visited = true;
+        existing.updatedAt = new Date();
+      } else {
+        attempt.responses.push({
+          questionId: incoming.questionId as unknown as (typeof attempt.responses)[number]['questionId'],
+          selectedOption: opt,
+          markedForReview: Boolean(incoming.markedForReview),
+          visited: true,
+          timeSpentSeconds: 0,
+          updatedAt: new Date()
+        });
+      }
+    }
+  }
+
   const now = new Date();
   const remaining = computeRemainingSeconds(attempt, now);
   const totalSeconds = test.durationMinutes * 60;

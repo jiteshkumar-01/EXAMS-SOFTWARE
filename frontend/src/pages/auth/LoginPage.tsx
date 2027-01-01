@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -9,6 +9,9 @@ export function LoginPage() {
   const { user, login } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
+  const redirectParam = new URLSearchParams(location.search).get('redirect');
+  const safeRedirect = redirectParam && redirectParam.startsWith('/') ? redirectParam : null;
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -17,7 +20,7 @@ export function LoginPage() {
   const [error, setError] = useState('');
 
   if (user) {
-    return <Navigate to={user.role === 'admin' ? '/admin' : '/student'} replace />;
+    return <Navigate to={safeRedirect || (user.role === 'admin' ? '/admin' : '/student')} replace />;
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -27,7 +30,7 @@ export function LoginPage() {
     try {
       const loggedIn = await login(email, password);
       toast('success', 'Signed in', `Welcome back, ${loggedIn.name}`);
-      navigate(loggedIn.role === 'admin' ? '/admin' : '/student', { replace: true });
+      navigate(safeRedirect || (loggedIn.role === 'admin' ? '/admin' : '/student'), { replace: true });
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : 'Unable to sign in.';
       setError(msg);

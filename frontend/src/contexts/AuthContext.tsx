@@ -32,6 +32,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     refreshUser();
   }, [refreshUser]);
 
+  useEffect(() => {
+    const onSessionExpired = () => {
+      if (typeof window !== 'undefined' && window.location.pathname.startsWith('/student/exam/')) {
+        // Keep exam mounted so student answers are never lost; StudentExamPage handles inline re-auth
+        return;
+      }
+      setUser(null);
+    };
+    window.addEventListener('auth:session-expired', onSessionExpired);
+    return () => window.removeEventListener('auth:session-expired', onSessionExpired);
+  }, []);
+
   const login = async (email: string, password: string): Promise<User> => {
     const res = await api.post<{ user: User }>('/api/auth/login', { email, password });
     setUser(res.user);

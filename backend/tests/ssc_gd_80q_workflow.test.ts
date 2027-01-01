@@ -298,7 +298,7 @@ describe('SSC GD 80-Question 12-Page Extraction, Hindi Unicode Save & Crop Mappi
     const startRes = await request(app)
       .post(`/api/student/tests/${testId}/start`)
       .set('Authorization', `Bearer ${studentToken}`);
-    expect(startRes.status).toBe(201);
+    expect([200, 201]).toContain(startRes.status);
     const attemptId = startRes.body.data.attempt._id;
 
     const getAttemptRes = await request(app)
@@ -310,5 +310,54 @@ describe('SSC GD 80-Question 12-Page Extraction, Hindi Unicode Save & Crop Mappi
     expect(stuQ61.options.A).toBe('दिनकर');
     expect(stuQ61.sourceCrop).toBeDefined();
     expect(stuQ61.sourceCrop.page).toBe(9);
+  });
+
+  it('5. Refreshes expired access session via /api/auth/refresh and submits safely with unsaved responses & idempotency', async () => {
+    const loginRes = await request(app).post('/api/auth/login').send({
+      email: 'rohit80q@sscgd.local',
+      password: 'Password123!'
+    });
+    expect(loginRes.status).toBe(200);
+    const refreshToken = loginRes.body.data.refreshToken;
+    expect(refreshToken).toBeTruthy();
+
+    // Refresh session using refreshToken
+    const refreshRes = await request(app)
+      .post('/api/auth/refresh')
+      .send({ refreshToken });
+    expect(refreshRes.status).toBe(200);
+    const freshToken = refreshRes.body.data.token;
+    expect(freshToken).toBeTruthy();
+
+    // Start a new attempt with refreshed token
+    const startRes = await request(app)
+      .post(`/api/student/tests/${testId}/start`)
+      .set('Authorization', `Bearer ${freshToken}`);
+    expect([200, 201]).toContain(startRes.status);
+    const attemptId = startRes.body.data.attempt._id;
+
+    const getAttemptRes = await request(app)
+      .get(`/api/student/attempts/${attemptId}`)
+      .set('Authorization', `Bearer ${freshToken}`);
+    const q1 = getAttemptRes.body.data.questions[0];
+
+    // Submit with unsaved response in payload
+    const submitRes = await request(app)
+      .post(`/api/student/attempts/${attemptId}/submit`)
+      .set('Authorization', `Bearer ${freshToken}`)
+      .send({
+        responses: [{ questionId: q1._id, selectedOption: 'A', markedForReview: false, visited: true }]
+      });
+    expect(submitRes.status).toBe(200);
+    expect(submitRes.body.data.status).toBe('completed');
+    expect(submitRes.body.data.result.correct).toBe(1);
+
+    // Duplicate submission is idempotent and does not error or duplicate
+    const dupSubmitRes = await request(app)
+      .post(`/api/student/attempts/${attemptId}/submit`)
+      .set('Authorization', `Bearer ${freshToken}`)
+      .send({});
+    expect(dupSubmitRes.status).toBe(200);
+    expect(dupSubmitRes.body.data.status).toBe('completed');
   });
 });

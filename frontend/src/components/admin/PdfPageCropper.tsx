@@ -198,9 +198,45 @@ export function PdfPageCropper({
       fd.append('image', blob, `diagram-p${page}.png`);
       await api.post(`/api/admin/tests/${testId}/questions/${questionId}/image`, fd);
       onDiagramAttached();
-      toast('success', 'Cropped diagram attached to question');
+      toast('success', 'Cropped image saved to question');
     } catch (err) {
       toast('error', 'Attach failed', err instanceof ApiError ? err.message : 'Error');
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleSaveCropCoords = async () => {
+    if (!crop || !canvasRef.current) {
+      toast('warning', 'Select a region first', 'Drag on the PDF page to select the question box.');
+      return;
+    }
+    const cw = canvasRef.current.width || 1;
+    const ch = canvasRef.current.height || 1;
+    const x1 = Math.min(crop.startX, crop.endX);
+    const y1 = Math.min(crop.startY, crop.endY);
+    const w = Math.abs(crop.endX - crop.startX);
+    const h = Math.abs(crop.endY - crop.startY);
+    if (w < 12 || h < 12) {
+      toast('warning', 'Selection too small', 'Drag a larger box covering the question and options.');
+      return;
+    }
+    setProcessing(true);
+    try {
+      await api.put(`/api/admin/tests/${testId}/questions/${questionId}`, {
+        sourceCrop: {
+          page,
+          x: Number((x1 / cw).toFixed(4)),
+          y: Number((y1 / ch).toFixed(4)),
+          width: Number((w / cw).toFixed(4)),
+          height: Number((h / ch).toFixed(4)),
+          confidence: 1
+        }
+      });
+      onDiagramAttached();
+      toast('success', 'Crop coordinates updated', `Saved Page ${page} crop region.`);
+    } catch (err) {
+      toast('error', 'Save crop failed', err instanceof ApiError ? err.message : 'Error');
     } finally {
       setProcessing(false);
     }
@@ -265,12 +301,20 @@ export function PdfPageCropper({
           </button>
           <button
             type="button"
+            disabled={processing || rendering || !crop}
+            onClick={handleSaveCropCoords}
+            className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+          >
+            Save Crop Region
+          </button>
+          <button
+            type="button"
             disabled={processing || rendering}
             onClick={handleAttachCropAsImage}
             className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200"
           >
             <ImagePlus className="h-3.5 w-3.5" />
-            Attach Crop as Diagram
+            Attach Crop as Image
           </button>
         </div>
       </div>

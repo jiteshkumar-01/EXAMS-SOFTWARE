@@ -9,7 +9,48 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+let refreshInFlight: Promise<boolean> | null = null;
+
+export async function refreshAuthSession(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      if (!res.ok) return false;
+      const json = await res.json().catch(() => null);
+      return Boolean(json?.success);
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+export async function verifyAndRefreshSession(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/auth/me', {
+      method: 'GET',
+      credentials: 'include'
+    });
+    if (res.ok) return true;
+    if (res.status === 401) {
+      return await refreshAuthSession();
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+async function request<T>(url: string, options: RequestInit = {}, allowRetry = true): Promise<T> {
   const isFormData = options.body instanceof FormData;
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string>)
@@ -24,6 +65,21 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     headers,
     credentials: 'include'
   });
+
+  const isAuthEndpoint =
+    url.startsWith('/api/auth/login') ||
+    url.startsWith('/api/auth/register') ||
+    url.startsWith('/api/auth/refresh');
+
+  if (res.status === 401 && allowRetry && !isAuthEndpoint) {
+    const refreshed = await refreshAuthSession();
+    if (refreshed) {
+      return request<T>(url, options, false);
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('auth:session-expired'));
+    }
+  }
 
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {

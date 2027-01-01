@@ -21,14 +21,16 @@ import {
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { PdfQuestionCrop } from '../../components/ui/PdfQuestionCrop';
+import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { api, ApiError } from '../../services/api';
+import { api, ApiError, verifyAndRefreshSession } from '../../services/api';
 import { AnswerOption, AttemptResponse, MockTest, Question, TestAttempt } from '../../types';
 import { formatCountdown, normalizeDevanagariText } from '../../utils/format';
 
 export function StudentExamPage() {
   const { id: attemptId } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user, login } = useAuth();
   const { toast } = useToast();
 
   const [attempt, setAttempt] = useState<TestAttempt | null>(null);
@@ -54,6 +56,25 @@ export function StudentExamPage() {
   const lockingRef = useRef(false);
   const [submitOpen, setSubmitOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [reauthOpen, setReauthOpen] = useState(false);
+  const [reauthEmail, setReauthEmail] = useState(user?.email || '');
+  const [reauthPassword, setReauthPassword] = useState('');
+  const [reauthLoading, setReauthLoading] = useState(false);
+  const [reauthError, setReauthError] = useState('');
+  const [pendingSubmitAfterReauth, setPendingSubmitAfterReauth] = useState(false);
+  const backupKey = attemptId ? `mocktest_exam_backup_${attemptId}` : '';
+
+  const saveLocalBackup = useCallback(
+    (respMap: Map<string, AttemptResponse>) => {
+      if (!backupKey) return;
+      try {
+        localStorage.setItem(backupKey, JSON.stringify(Array.from(respMap.values())));
+      } catch {
+        // Ignore storage quota errors
+      }
+    },
+    [backupKey]
+  );
 
   const syncClock = useCallback((remaining: number) => {
     setServerBaseSeconds(remaining);
@@ -95,6 +116,24 @@ export function StudentExamPage() {
       for (const r of res.attempt.responses || []) {
         map.set(r.questionId, r);
       }
+      // Restore any unsaved local backup answers (e.g., after network blip or browser refresh)
+      if (backupKey && res.attempt.status === 'in_progress') {
+        try {
+          const raw = localStorage.getItem(backupKey);
+          if (raw) {
+            const localList = JSON.parse(raw) as AttemptResponse[];
+            for (const lr of localList) {
+              if (!lr?.questionId) continue;
+              const serverR = map.get(lr.questionId);
+              if (!serverR || (lr.selectedOption && !serverR.selectedOption)) {
+                map.set(lr.questionId, lr);
+              }
+            }
+          }
+        } catch {
+          // Ignore malformed local backup
+        }
+      }
       setResponses(map);
 
       if (qList.length > 0) {
@@ -113,11 +152,16 @@ export function StudentExamPage() {
 
       syncClock(res.remainingSeconds);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to load exam session.');
+      if (err instanceof ApiError && err.status === 401) {
+        setReauthEmail((prev) => prev || user?.email || '');
+        setReauthOpen(true);
+      } else {
+        setError(err instanceof ApiError ? err.message : 'Unable to load exam session.');
+      }
     } finally {
       setLoading(false);
     }
-  }, [attemptId, syncClock]);
+  }, [attemptId, backupKey, syncClock, user?.email]);
 
   useEffect(() => {
     fetchAttemptState();
@@ -308,6 +352,7 @@ export function StudentExamPage() {
         markedForReview,
         visited: true
       });
+      saveLocalBackup(next);
       return next;
     });
 
@@ -386,27 +431,80 @@ export function StudentExamPage() {
   };
 
   const handleSubmitExam = async () => {
-    if (!attemptId) return;
+    if (!attemptId || submitting) return;
     setSubmitting(true);
     try {
+      // Build full snapshot of responses including the currently viewed question
+      const mergedMap = new Map(responses);
       if (currentQuestion) {
-        await api.post(`/api/student/attempts/${attemptId}/response`, {
+        mergedMap.set(currentQuestion._id, {
           questionId: currentQuestion._id,
           selectedOption,
-          markedForReview: responses.get(currentQuestion._id)?.markedForReview || false,
+          markedForReview: mergedMap.get(currentQuestion._id)?.markedForReview || false,
           visited: true
         });
+        setResponses(mergedMap);
+        saveLocalBackup(mergedMap);
       }
-      await api.post(`/api/student/attempts/${attemptId}/submit`);
+
+      const authed = await verifyAndRefreshSession();
+      if (!authed) {
+        setPendingSubmitAfterReauth(true);
+        setReauthEmail((prev) => prev || user?.email || '');
+        setReauthOpen(true);
+        setSubmitting(false);
+        return;
+      }
+
+      await api.post(`/api/student/attempts/${attemptId}/submit`, {
+        responses: Array.from(mergedMap.values())
+      });
+
+      if (backupKey) {
+        try {
+          localStorage.removeItem(backupKey);
+        } catch {
+          // Ignore
+        }
+      }
       if (document.fullscreenElement) {
         await document.exitFullscreen().catch(() => {});
       }
       toast('success', 'Exam submitted', 'Calculating your scorecard...');
       navigate(`/student/results/${attemptId}`, { replace: true });
     } catch (err) {
-      toast('error', 'Submit failed', err instanceof ApiError ? err.message : 'Error');
+      if (err instanceof ApiError && err.status === 401) {
+        setPendingSubmitAfterReauth(true);
+        setReauthEmail((prev) => prev || user?.email || '');
+        setReauthOpen(true);
+        toast('warning', 'Session Expired', 'Please sign in below to submit your saved answers safely.');
+      } else {
+        toast('error', 'Submit failed — answers preserved', err instanceof ApiError ? err.message : 'Please retry.');
+      }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleReauthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setReauthError('');
+    setReauthLoading(true);
+    try {
+      await login(reauthEmail, reauthPassword);
+      setReauthOpen(false);
+      setReauthPassword('');
+      toast('success', 'Session restored', 'Your exam answers are intact.');
+      if (pendingSubmitAfterReauth) {
+        setPendingSubmitAfterReauth(false);
+        await handleSubmitExam();
+      } else if (!attempt) {
+        await fetchAttemptState();
+      }
+    } catch (err) {
+      setReauthError(err instanceof ApiError ? err.message : 'Authentication failed. Check your credentials.');
+    } finally {
+      setReauthLoading(false);
     }
   };
 
@@ -704,80 +802,23 @@ export function StudentExamPage() {
 
               <div className="p-4 sm:p-6 space-y-5">
                 {(() => {
-                  const isHindiQuestion =
-                    currentQuestion.language === 'hi' ||
-                    currentQuestion.language === 'bilingual' ||
-                    /[\u0900-\u097F]/.test(currentQuestion.questionText);
-                  const showSideBySideCrop =
-                    Boolean(currentQuestion.hasImage) ||
-                    (isHindiQuestion && Boolean(currentQuestion.sourceCrop));
+                  const isHindiSection = currentQuestion.section.toLowerCase().includes('hindi');
+                  const hasHindiCrop =
+                    isHindiSection &&
+                    (Boolean(currentQuestion.hasImage) || Boolean(currentQuestion.sourceCrop));
 
-                  return (
-                    <div
-                      className={
-                        showSideBySideCrop
-                          ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start'
-                          : 'space-y-5'
-                      }
-                    >
-                      <div className={showSideBySideCrop ? 'lg:col-span-7 space-y-4 min-w-0' : 'space-y-4 min-w-0'}>
-                        <div
-                          lang={currentQuestion.language === 'hi' ? 'hi' : undefined}
-                          className={`text-sm sm:text-base leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words ${
-                            isHindiQuestion
-                              ? 'font-devanagari text-[15px] sm:text-[17px] leading-[1.8]'
-                              : 'font-sans'
-                          }`}
-                        >
-                          {normalizeDevanagariText(currentQuestion.questionText)}
-                        </div>
-
-                        <div className="space-y-2.5 max-w-2xl">
-                          {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => {
-                            const isSelected = selectedOption === opt;
-                            return (
-                              <button
-                                key={opt}
-                                type="button"
-                                onClick={() => setSelectedOption(opt)}
-                                className={`w-full min-h-[48px] flex items-start gap-3 rounded-lg border p-3.5 text-left text-sm transition-colors ${
-                                  isSelected
-                                    ? 'border-brand-600 bg-brand-50/70 text-neutral-900 dark:border-brand-500 dark:bg-brand-950/40 dark:text-neutral-100'
-                                    : 'border-neutral-200 bg-white hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:bg-neutral-800/60'
-                                }`}
-                              >
-                                <span
-                                  className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${
-                                    isSelected
-                                      ? 'border-brand-600 bg-brand-600 text-white'
-                                      : 'border-neutral-300 text-neutral-600 dark:border-neutral-600 dark:text-neutral-400'
-                                  }`}
-                                >
-                                  {opt}
-                                </span>
-                                <span
-                                  lang={currentQuestion.language === 'hi' ? 'hi' : undefined}
-                                  className={`flex-1 leading-relaxed break-words ${
-                                    isHindiQuestion ? 'font-devanagari' : 'font-sans'
-                                  }`}
-                                >
-                                  {normalizeDevanagariText(currentQuestion.options[opt])}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {showSideBySideCrop && (
-                        <div className="lg:col-span-5 rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-950">
+                  if (hasHindiCrop) {
+                    return (
+                      <div className="space-y-5">
+                        <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-950">
                           <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
-                            <span>Original Question Image (PDF Reference)</span>
+                            <span>Original Question Paper (Q.{currentQuestion.questionNumber})</span>
                             {currentQuestion.sourceCrop?.page && (
                               <span className="font-mono">Page {currentQuestion.sourceCrop.page}</span>
                             )}
                           </div>
                           <PdfQuestionCrop
+                            key={currentQuestion._id}
                             imageUrl={
                               currentQuestion.hasImage
                                 ? `/api/student/attempts/${attemptId}/question-image/${currentQuestion._id}`
@@ -785,11 +826,102 @@ export function StudentExamPage() {
                             }
                             pdfUrl={attemptId ? `/api/student/attempts/${attemptId}/pdf` : undefined}
                             sourceCrop={currentQuestion.sourceCrop}
-                            alt={`Original PDF view for Question ${currentQuestion.questionNumber}`}
-                            maxHeightClass="max-h-96"
+                            alt={`Original Hindi Question ${currentQuestion.questionNumber}`}
+                            maxHeightClass="max-h-[420px]"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 max-w-2xl">
+                          {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => {
+                            const isSelected = selectedOption === opt;
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => setSelectedOption(opt)}
+                                className={`min-h-[46px] flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors ${
+                                  isSelected
+                                    ? 'border-brand-600 bg-brand-50/80 text-neutral-900 dark:border-brand-500 dark:bg-brand-950/40 dark:text-neutral-100'
+                                    : 'border-neutral-200 bg-white hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:bg-neutral-800/60'
+                                }`}
+                              >
+                                <span
+                                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${
+                                    isSelected
+                                      ? 'border-brand-600 bg-brand-600 text-white'
+                                      : 'border-neutral-300 text-neutral-600 dark:border-neutral-600 dark:text-neutral-400'
+                                  }`}
+                                >
+                                  {opt}
+                                </span>
+                                <span>Option {opt}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const isHindiScript = /[\u0900-\u097F]/.test(currentQuestion.questionText);
+                  return (
+                    <div className="space-y-5">
+                      <div
+                        lang={currentQuestion.language === 'hi' ? 'hi' : undefined}
+                        className={`text-sm sm:text-base leading-relaxed text-neutral-900 dark:text-neutral-100 whitespace-pre-line break-words ${
+                          isHindiScript
+                            ? 'font-devanagari text-[15px] sm:text-[17px] leading-[1.8]'
+                            : 'font-sans'
+                        }`}
+                      >
+                        {normalizeDevanagariText(currentQuestion.questionText)}
+                      </div>
+
+                      {currentQuestion.hasImage && (
+                        <div className="rounded-md border border-neutral-200 bg-neutral-50 p-3 inline-block max-w-full dark:border-neutral-800 dark:bg-neutral-950">
+                          <img
+                            src={`/api/student/attempts/${attemptId}/question-image/${currentQuestion._id}`}
+                            alt={`Diagram for Question ${currentQuestion.questionNumber}`}
+                            className="max-h-72 max-w-full object-contain"
                           />
                         </div>
                       )}
+
+                      <div className="space-y-2.5 max-w-2xl">
+                        {(['A', 'B', 'C', 'D'] as AnswerOption[]).map((opt) => {
+                          const isSelected = selectedOption === opt;
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() => setSelectedOption(opt)}
+                              className={`w-full min-h-[48px] flex items-start gap-3 rounded-lg border p-3.5 text-left text-sm transition-colors ${
+                                isSelected
+                                  ? 'border-brand-600 bg-brand-50/70 text-neutral-900 dark:border-brand-500 dark:bg-brand-950/40 dark:text-neutral-100'
+                                  : 'border-neutral-200 bg-white hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:bg-neutral-800/60'
+                              }`}
+                            >
+                              <span
+                                className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold ${
+                                  isSelected
+                                    ? 'border-brand-600 bg-brand-600 text-white'
+                                    : 'border-neutral-300 text-neutral-600 dark:border-neutral-600 dark:text-neutral-400'
+                                }`}
+                              >
+                                {opt}
+                              </span>
+                              <span
+                                lang={currentQuestion.language === 'hi' ? 'hi' : undefined}
+                                className={`flex-1 leading-relaxed break-words ${
+                                  isHindiScript ? 'font-devanagari' : 'font-sans'
+                                }`}
+                              >
+                                {normalizeDevanagariText(currentQuestion.options[opt])}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   );
                 })()}
@@ -1058,6 +1190,80 @@ export function StudentExamPage() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {/* INLINE RE-AUTHENTICATION MODAL (PRESERVES ALL EXAM STATE & ANSWERS) */}
+      {reauthOpen && (
+        <div className="fixed inset-0 z-[65] flex items-center justify-center bg-neutral-950/75 p-4">
+          <form
+            onSubmit={handleReauthSubmit}
+            className="w-full max-w-md rounded-lg border border-neutral-200 bg-white p-5 space-y-4 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900"
+          >
+            <div className="flex items-start gap-3">
+              <Lock className="h-5 w-5 text-brand-600 mt-0.5 shrink-0" />
+              <div>
+                <h3 className="text-base font-semibold text-neutral-900 dark:text-neutral-100">
+                  Session Expired — Re-authenticate
+                </h3>
+                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  All of your selected answers are safely preserved. Sign in again to restore your session
+                  {pendingSubmitAfterReauth ? ' and complete your exam submission.' : '.'}
+                </p>
+              </div>
+            </div>
+
+            {reauthError && (
+              <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                {reauthError}
+              </div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-medium text-neutral-700 dark:text-neutral-300">Email</label>
+                <input
+                  type="email"
+                  required
+                  value={reauthEmail}
+                  onChange={(e) => setReauthEmail(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-neutral-700 dark:text-neutral-300">Password</label>
+                <input
+                  type="password"
+                  required
+                  autoFocus
+                  value={reauthPassword}
+                  onChange={(e) => setReauthPassword(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={reauthLoading}
+                onClick={() => setReauthOpen(false)}
+                className="rounded-md border border-neutral-300 px-3 py-2 text-xs font-medium dark:border-neutral-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={reauthLoading}
+                className="rounded-md bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+              >
+                {reauthLoading
+                  ? 'Restoring Session...'
+                  : pendingSubmitAfterReauth
+                  ? 'Sign In & Submit Exam'
+                  : 'Restore Session'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

@@ -15,7 +15,7 @@ import {
 import { StudentLayout } from '../../components/layout/StudentLayout';
 import { CardSkeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../contexts/ToastContext';
-import { api, ApiError } from '../../services/api';
+import { api, ApiError, verifyAndRefreshSession } from '../../services/api';
 import { MockTest, TestAttempt } from '../../types';
 
 export function StudentInstructionsPage() {
@@ -70,6 +70,14 @@ export function StudentInstructionsPage() {
     if (!test || !accepted) return;
     setStarting(true);
     try {
+      const authed = await verifyAndRefreshSession();
+      if (!authed) {
+        toast('error', 'Session Expired', 'Your session has expired. Please log in again before starting the exam.');
+        navigate(`/login?redirect=${encodeURIComponent(`/student/tests/${test._id}/instructions`)}`);
+        setStarting(false);
+        return;
+      }
+
       // Request fullscreen on user gesture
       if (test.securityPolicy.requireFullscreen && document.documentElement.requestFullscreen) {
         await document.documentElement.requestFullscreen().catch(() => {});
@@ -81,7 +89,12 @@ export function StudentInstructionsPage() {
       const res = await api.post<{ attempt: TestAttempt }>(`/api/student/tests/${test._id}/start`);
       navigate(`/student/exam/${res.attempt._id}`);
     } catch (err) {
-      toast('error', 'Cannot start test', err instanceof ApiError ? err.message : 'Error');
+      if (err instanceof ApiError && err.status === 401) {
+        toast('error', 'Authentication Required', 'Please log in again before starting the exam.');
+        navigate(`/login?redirect=${encodeURIComponent(`/student/tests/${test._id}/instructions`)}`);
+      } else {
+        toast('error', 'Cannot start test', err instanceof ApiError ? err.message : 'Error');
+      }
       setStarting(false);
     }
   };
